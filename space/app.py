@@ -476,6 +476,178 @@ often (21% at 80 and over, 25% overall).
 model card: see the GitHub repository and the model repository `{MODEL_REPO}`.
 """
 
+# --- Help on every input ---------------------------------------------------------------
+# One plain-language explanation per input, for readers who are not clinicians (the
+# Director, the follow-up team, the audience of a demo). Each input gets elem_id
+# "help-<key>"; APP_JS adds an (i) icon to its label, and the text shows on hover, on
+# keyboard focus and on tap. Shares of patients are from the raw data
+# (docs/data_dictionary.md).
+FEATURE_HELP = {
+    "age": (
+        "The patient's age group, in 10-year bands, as the hospital recorded it: the data "
+        "has no exact ages. [70-80) means 70 to 79 years old. The reasons chart shows "
+        "whether the age band raised or lowered this patient's estimate."
+    ),
+    "discharge": (
+        "Where the patient goes when leaving the hospital: home; home with a home-health "
+        "service (a nurse visits at home); a skilled nursing facility (SNF: a care home "
+        "with nursing staff); a rehabilitation unit; another hospital; and so on. Patients "
+        "who die or go to hospice are not offered: they cannot be readmitted, so the "
+        "model does not score them. With previous inpatient stays, it is one of the two "
+        "factors that move the risk the most."
+    ),
+    "source": (
+        "How the patient arrived at the hospital: through the Emergency Room, sent by "
+        "their own doctor (Physician Referral), transferred from another hospital or care "
+        "facility, and so on. In this demo, Emergency Room also marks the admission as an "
+        "emergency; any other source marks it as planned (elective)."
+    ),
+    "diagnosis": (
+        "The main reason for this hospital stay, grouped into broad families of diseases "
+        "(the ICD-9 groups of Strack et al. 2014). Every patient in the data has "
+        "diabetes, but it is often not the main reason for the stay: heart failure, "
+        "pneumonia or a fracture can be. The code in brackets is the one used for the "
+        "estimate."
+    ),
+    "specialty": (
+        "The medical specialty of the doctor who admitted the patient, for example "
+        "Internal Medicine, Cardiology or Surgery. Half of the records do not have it: "
+        "choose \"Not recorded\" when it is unknown. The model treats a missing specialty "
+        "as information of its own, not as an error."
+    ),
+    "inpatient": (
+        "How many times the patient was admitted to a hospital (a stay of at least one "
+        "night) in the 12 months before this stay. 0 = no admission; 1 to 10 = the number "
+        "of admissions. 2 out of 3 patients in the data have 0. It is the factor that "
+        "moves the risk the most: patients already admitted in the past year come back "
+        "more often."
+    ),
+    "emergency": (
+        "How many times the patient went to an emergency department in the 12 months "
+        "before this stay. 0 = none; 1 to 10 = the number of visits. Nearly 9 out of 10 "
+        "patients in the data have 0."
+    ),
+    "outpatient": (
+        "How many outpatient visits the patient had in the 12 months before this stay: "
+        "appointments or treatments without an overnight stay. 0 = none; 1 to 10 = the "
+        "number of visits. More than 8 out of 10 patients in the data have 0."
+    ),
+    "days": (
+        "The length of this stay, in days, from admission to discharge: 1 to 14 in the "
+        "data. Half of the stays last 4 days or less."
+    ),
+    "meds": (
+        "How many different medicines (by generic name) the patient received during this "
+        "stay: all medicines, not only those for diabetes. The typical patient received "
+        "15. A higher number often means a more complex patient."
+    ),
+    "labs": (
+        "How many laboratory tests (blood, urine and others) were done during this stay. "
+        "The typical patient had 44."
+    ),
+    "diagnoses": (
+        "How many diagnoses (health conditions) were written in the patient's record for "
+        "this stay, the main one included. The typical patient has 8, and almost every "
+        "record lists at most 9. More diagnoses usually means more health problems at "
+        "the same time."
+    ),
+    "a1c": (
+        "HbA1c is a blood test that shows the average blood sugar of the last 2 to 3 "
+        "months, in %. None = the test was not done during this stay (83% of the "
+        "patients): a real answer, not a missing value. Norm = normal, below 7%. >7 = "
+        "between 7% and 8%. >8 = above 8%: poorly controlled diabetes."
+    ),
+    "insulin": (
+        "What happened to the patient's insulin, the main injected diabetes medicine, "
+        "during the stay. No = not prescribed. Steady = prescribed, same dose. Up = dose "
+        "increased. Down = dose decreased. Up or Down also tells the model that the "
+        "diabetes treatment was changed."
+    ),
+    "upload": (
+        "A CSV file with one discharge per row, in the format of the UCI file "
+        "diabetic_data.csv (see the demo guide). With no file, the list is built from "
+        "2,000 real discharges of test patients, with their outcome. Never upload real "
+        "patients' data: this is a prototype."
+    ),
+    "capacity": (
+        "How many discharges the team can follow up, as a share of the list: 5% to 30%. "
+        "The call list takes that share from the top of the ranking: 10% of 40 "
+        "discharges = 4 calls. The Tier column does not depend on this slider: it uses "
+        "the fixed cut-offs of the published model (High = the riskiest 10% of all "
+        "discharges, Medium = the next 20%)."
+    ),
+}
+
+APP_CSS = """
+.info-tip { display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; margin-left: 6px; border-radius: 50%;
+  border: 1.5px solid currentColor; font: italic 600 12px/1 Georgia, serif;
+  opacity: 0.75; cursor: help; vertical-align: middle; user-select: none; }
+.info-tip:hover, .info-tip:focus { opacity: 1; outline: none; }
+#feature-tip { position: fixed; z-index: 10000; max-width: 360px; padding: 10px 12px;
+  border-radius: 6px; background: #1F2328; color: #FAFAF7; font-size: 14px;
+  font-family: var(--font, "Source Sans Pro", ui-sans-serif, system-ui, sans-serif);
+  line-height: 1.45; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); display: none;
+  pointer-events: none; }
+"""
+
+# Runs once when the page loads. Labels are found by elem_id; a MutationObserver adds the
+# icons again if Gradio redraws a label. The tip is one fixed box placed next to the
+# icon, so no container can clip it. Text is set with textContent, never as HTML.
+APP_JS = (
+    "() => {\n"
+    f"  const HELP = {json.dumps(FEATURE_HELP)};\n"
+    """
+  const tip = document.createElement('div');
+  tip.id = 'feature-tip';
+  tip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tip);
+  let pinned = null;
+  function show(icon) {
+    tip.textContent = icon.dataset.help;
+    tip.style.display = 'block';
+    const r = icon.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let left = Math.min(Math.max(8, r.left - 12), window.innerWidth - w - 8);
+    let top = r.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function hide() { if (!pinned) tip.style.display = 'none'; }
+  function addIcons() {
+    for (const [key, text] of Object.entries(HELP)) {
+      const root = document.getElementById('help-' + key);
+      if (!root) continue;
+      const label = root.querySelector(
+        '[data-testid="block-info"], [data-testid="block-label"]');
+      if (!label || label.querySelector('.info-tip')) continue;
+      const icon = document.createElement('span');
+      icon.className = 'info-tip';
+      icon.textContent = 'i';
+      icon.tabIndex = 0;
+      icon.setAttribute('role', 'button');
+      icon.setAttribute('aria-label', 'About ' + label.textContent.trim() + ': ' + text);
+      icon.dataset.help = text;
+      icon.addEventListener('mouseenter', () => show(icon));
+      icon.addEventListener('mouseleave', hide);
+      icon.addEventListener('focus', () => show(icon));
+      icon.addEventListener('blur', () => { pinned = null; hide(); });
+      icon.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        pinned = pinned === icon ? null : icon;
+        if (pinned) show(icon); else tip.style.display = 'none';
+      });
+      label.appendChild(icon);
+    }
+  }
+  document.addEventListener('scroll', () => { pinned = null; tip.style.display = 'none'; }, true);
+  addIcons();
+  new MutationObserver(addIcons).observe(document.body, {childList: true, subtree: true});
+}
+"""
+)
+
 # --- The page ------------------------------------------------------------------------
 
 with gr.Blocks(title="Readmission risk at discharge") as demo:
@@ -487,31 +659,45 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
     with gr.Tab("Patient at discharge"):
         with gr.Row():
             with gr.Column(scale=2):
-                age = gr.Dropdown(AGE_BANDS, value=TYPICAL["age"], label="Age band")
+                gr.Markdown("<small>Hover over (or tap) the <b>i</b> next to a field "
+                            "to see what it means and what its values mean.</small>")
+                age = gr.Dropdown(AGE_BANDS, value=TYPICAL["age"], label="Age band",
+                                  elem_id="help-age")
                 discharge = gr.Dropdown(list(DISCHARGE), value="Discharged to home",
-                                        label="Discharge destination")
+                                        label="Discharge destination",
+                                        elem_id="help-discharge")
                 source = gr.Dropdown(list(SOURCE), value="Emergency Room",
-                                     label="Admission source")
+                                     label="Admission source", elem_id="help-source")
                 diagnosis = gr.Dropdown(list(DIAGNOSIS), value=list(DIAGNOSIS)[0],
-                                        label="Primary diagnosis group")
+                                        label="Primary diagnosis group",
+                                        elem_id="help-diagnosis")
                 specialty = gr.Dropdown(SPECIALTIES, value="InternalMedicine",
-                                        label="Admitting specialty")
+                                        label="Admitting specialty",
+                                        elem_id="help-specialty")
                 inpatient = gr.Slider(0, 10, value=0, step=1,
-                                      label="Inpatient stays in the previous year")
+                                      label="Inpatient stays in the previous year",
+                                      elem_id="help-inpatient")
                 emergency = gr.Slider(0, 10, value=0, step=1,
-                                      label="Emergency visits in the previous year")
+                                      label="Emergency visits in the previous year",
+                                      elem_id="help-emergency")
                 outpatient = gr.Slider(0, 10, value=0, step=1,
-                                       label="Outpatient visits in the previous year")
-                days = gr.Slider(1, 14, value=4, step=1, label="Days in hospital")
+                                       label="Outpatient visits in the previous year",
+                                       elem_id="help-outpatient")
+                days = gr.Slider(1, 14, value=4, step=1, label="Days in hospital",
+                                 elem_id="help-days")
                 meds = gr.Slider(1, 60, value=15, step=1,
-                                 label="Medications given during the stay")
-                labs = gr.Slider(1, 120, value=44, step=1, label="Lab procedures")
+                                 label="Medications given during the stay",
+                                 elem_id="help-meds")
+                labs = gr.Slider(1, 120, value=44, step=1, label="Lab procedures",
+                                 elem_id="help-labs")
                 diagnoses = gr.Slider(1, 16, value=8, step=1,
-                                      label="Number of diagnoses recorded")
+                                      label="Number of diagnoses recorded",
+                                      elem_id="help-diagnoses")
                 a1c = gr.Radio(["None", "Norm", ">7", ">8"], value="None",
-                               label="HbA1c result (None = not measured)")
+                               label="HbA1c result (None = not measured)",
+                               elem_id="help-a1c")
                 insulin = gr.Radio(["No", "Steady", "Up", "Down"], value="No",
-                                   label="Insulin at discharge")
+                                   label="Insulin at discharge", elem_id="help-insulin")
                 go = gr.Button("Estimate the risk", variant="primary")
             with gr.Column(scale=3):
                 answer = gr.Markdown()
@@ -547,9 +733,11 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
             "training records, without the outcome."
         )
         with gr.Row():
-            upload = gr.File(file_types=[".csv"], label="Discharges (CSV, optional)")
+            upload = gr.File(file_types=[".csv"], label="Discharges (CSV, optional)",
+                             elem_id="help-upload")
             capacity = gr.Slider(5, 30, value=10, step=1,
-                                 label="Follow-up capacity, % of discharges")
+                                 label="Follow-up capacity, % of discharges",
+                                 elem_id="help-capacity")
         gr.Examples(
             examples=[[str(EXAMPLES / name)] for name in EXAMPLE_FILES
                       if (EXAMPLES / name).exists()],
@@ -579,4 +767,4 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
         gr.Markdown(ABOUT)
 
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(css=APP_CSS, js=APP_JS)

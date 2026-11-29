@@ -28,7 +28,7 @@ The meaning of every input column is in the [data dictionary](data_dictionary.md
 
 The page opens with a typical patient already scored.
 
-**Step 1: describe the discharge** in the left column.
+**Step 1: describe the discharge** in the left column. Every field has an **i** icon next to its name: hover over it (or tap it on a tablet) for a plain-language explanation of the field and of its values, useful for anyone who is not a clinician and as a prompt during a presentation.
 
 | Input | Column of the data | Notes |
 |---|---|---|
