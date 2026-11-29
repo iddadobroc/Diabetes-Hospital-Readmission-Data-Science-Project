@@ -1,0 +1,194 @@
+# How to use the demo
+
+The demo is the Gradio app of the project, `space/app.py`, published as a Hugging Face
+Space: `https://huggingface.co/spaces/davidecorbo/diabetes-readmission-app`. It loads
+the model version that the GitHub pipeline tested and published (the version is written
+under each chart, e.g. "Model v1.3").
+
+**What it answers.** At discharge, which diabetic patients should get extra follow-up
+first, when the team can call only some of them? The app estimates each discharge's
+risk of an inpatient readmission within 30 days and ranks the discharges.
+
+**What it is not.** An educational prototype trained on US data of 1999-2008, not a
+medical device. It ranks risk; it does not prove that follow-up prevents readmissions,
+and every list needs a clinician's review. Never enter real patients' data.
+
+The app has four tabs:
+
+| Tab | For whom | What it does |
+|---|---|---|
+| Patient at discharge | Clinicians, discharge staff | Risk of one patient, its follow-up tier, and the reasons |
+| Discharge worklist | Director of Care Quality, follow-up team | Ranks a list of discharges and cuts it at the follow-up capacity |
+| Evidence | Evaluators, the Director | How the model was measured on 19,802 test discharges it never saw |
+| About | Everyone | Intended use, uses it must not have, data, limits |
+
+The meaning of every input column is in the [data dictionary](data_dictionary.md).
+
+## 1. Patient at discharge
+
+The page opens with a typical patient already scored.
+
+**Step 1: describe the discharge** in the left column.
+
+| Input | Column of the data | Notes |
+|---|---|---|
+| Age band | `age` | 10-year bands |
+| Discharge destination | `discharge_disposition_id` | Death and hospice are not offered: they are out of scope |
+| Admission source | `admission_source_id` | Emergency Room also sets the admission type to Emergency, any other source to Elective |
+| Primary diagnosis group | `diag_1` | One representative ICD-9 code per Strack group (e.g. heart failure 428 for Circulatory) |
+| Admitting specialty | `medical_specialty` | The 20 most frequent, or "Not recorded" |
+| Inpatient stays / Emergency visits / Outpatient visits in the previous year | `number_inpatient`, `number_emergency`, `number_outpatient` | Previous inpatient stays weigh the most in the model |
+| Days in hospital | `time_in_hospital` | 1 to 14 |
+| Medications given during the stay | `num_medications` | All drugs, not only diabetes drugs |
+| Lab procedures | `num_lab_procedures` | |
+| Number of diagnoses recorded | `number_diagnoses` | |
+| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing) |
+| Insulin at discharge | `insulin` | `Up` or `Down` also sets "medication changed" |
+
+Every other column of the data (race, payer, the other drugs, secondary diagnoses...)
+takes its typical value: the most frequent value (the median for counts) of the
+discharges the model was fitted on (train + validation patients).
+
+**Step 2: click "Estimate the risk"**, or click one of the three examples under the
+form (low, medium, high risk), which fill the form; then click the button.
+
+**Step 3: read the answer** on the right, from top to bottom:
+
+1. **The risk**, e.g. "7.5% risk of readmission within 30 days", next to the average
+   discharge (11.2%). The risk is calibrated: of 100 patients with 7.5%, about 7 or 8
+   come back within 30 days. Risks above 60% are shown as "over 60%", because the data
+   cannot support a near-certainty there.
+2. **The tier** and **the suggested follow-up**:
+
+   | Tier | Who | Example follow-up |
+   |---|---|---|
+   | High | The 10% of discharges with the highest risk | Phone call within 48 hours, visit within 7 days |
+   | Medium | The next 20% | Reminder and medication check by phone within 14 days |
+   | Low | The other 70% | Standard discharge instructions |
+
+   The tiers come from the capacity of the hospital, not from a fixed risk threshold;
+   the actions are an example protocol, to be set by the care team.
+3. **The chart** (IBCS notation). The top bars compare this discharge with the average.
+   The lower bars are the **reasons**: the 8 features that moved this patient's score
+   the most. Red raises the risk, green lowers it; the numbers are TreeSHAP
+   contributions in log-odds (+0.26 is a stronger push than +0.06). They show what the
+   model associates with readmission in the data, not causes: they do not say what
+   would lower the risk.
+
+Try it: start from the "low risk" example and raise "Inpatient stays in the previous
+year" from 0 to 4: the risk goes from about 3% to about 11% (still Low tier: the High
+tier starts at the riskiest 10% of discharges), and "Inpatient stays, previous year"
+turns from a green bar into a red one. Then open the "high risk" example to see a High
+tier.
+
+## 2. Discharge worklist
+
+The worklist is the main tool for the Director: given today's discharges and the number
+of patients the team can call, who should be called first?
+
+**Step 1: choose the discharges**, one of three ways:
+
+| Choice | What is scored | Result shown as |
+|---|---|---|
+| **Nothing uploaded** | 2,000 real discharges of the test patients (never seen by the model), with their outcome | **Observed**: how many readmissions the call list would really have caught |
+| **An example file** (click one under the upload box) | Synthetic discharges (below), without outcome | **Expected**: the sum of the calibrated risks of the called patients |
+| **Your own CSV** | Your file, in the UCI format (below) | Observed if the file has a `readmitted` column, expected otherwise |
+
+The three example files are in `space/examples/`, written by
+`scripts/make_demo_discharges.py`. Each synthetic discharge takes its demographics, its
+stay, its history, its diagnoses, its lab tests and its drugs from **different**
+encounters of the training patients, so no row is a real encounter:
+
+| File | Rows | Shows |
+|---|---:|---|
+| `ward_one_day.csv` | 40 | A ward's discharges of one day: with 10% capacity, 4 calls |
+| `hospital_one_week.csv` | 300 | A week of the hospital: 30 calls at 10% |
+| `minimal_columns.csv` | 25 | A file with only 10 columns: the others take their typical value |
+
+**Step 2: set the follow-up capacity** (5% to 30% of the discharges, default 10%).
+
+**Step 3: click "Build the call list".** The app shows:
+
+1. **A summary**: how many discharges were scored, how many were left out (death or
+   hospice discharges are out of scope), and the size of the call list.
+2. **A chart**: readmissions reached by calling the riskiest patients ("Model ranking")
+   against calling the same number of patients at random ("Random order"), and the
+   difference (ΔRandom).
+3. **The call list**, highest risk first:
+
+   | Column | Meaning |
+   |---|---|
+   | Rank | Position in the list |
+   | Encounter | `encounter_id` of the file (or the row number if absent) |
+   | Risk | Calibrated risk of readmission within 30 days |
+   | Tier | High / Medium / Low, from the capacity cut-offs of the published model (the same for every file) |
+   | Main reason | The feature that raised this patient's risk the most |
+   | Age, Days in hospital, Inpatient stays, previous year | Context for the caller |
+   | Readmitted < 30 days | Only when the file has the outcome: what really happened |
+
+Try it: with no upload, compare 10% and 20% capacity; then load `ward_one_day.csv` and
+see a list of 4 patients to call.
+
+### The format of your own CSV
+
+The columns of `diabetic_data.csv`, one row per discharge (see the
+[data dictionary](data_dictionary.md)):
+
+- `?` for a missing value (as in the UCI file); `None` in `A1Cresult` and
+  `max_glu_serum` means "test not performed";
+- ID columns as codes (e.g. `discharge_disposition_id` = 1 for home), age as the band
+  string (`[70-80)`), diagnoses as ICD-9 strings (`428`, `250.83`, `V57`);
+- **absent columns take their typical value** (the most frequent value, or the median for
+  counts, of the train + validation patients), so a short file works; columns present but empty stay
+  missing, which the model reads as "Unknown";
+- `encounter_id` is optional (it labels the rows); `patient_nbr` is ignored;
+  `readmitted` (`<30`, `>30`, `NO`) is optional and switches the chart to observed;
+- rows with a death or hospice discharge code (11, 13, 14, 19, 20, 21) are left out.
+
+To make your own test file from the real data, take rows of the **test** patients only
+(e.g. the 2,000 of `sample_discharges.csv` in the model repository): rows of the
+training patients would make the model look better than it is.
+
+## 3. Evidence
+
+The numbers of the published model, measured once on 19,802 test discharges of 13,998
+patients: PR-AUC and ROC-AUC against the logistic regression, the LACE clinical score and
+a random order; readmissions reached with 10% capacity; calibration; then the six
+figures of the report (model against baselines, capture curve by capacity, calibration,
+fairness of the High tier by group, risk drivers, model families on validation).
+
+## 4. About
+
+Intended use, uses the model must not have, data, limits. Read it before presenting the
+app to anyone outside the team.
+
+## Run the app on your computer
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python scripts/fetch_data.py          # data/, checked by SHA-256
+python train.py                       # models/: the model, its config and sample_discharges.csv
+pip install gradio==6.32.0
+python space/app.py                   # then open http://127.0.0.1:7860
+```
+
+Locally the app reads `models/` (written by `train.py`) and shows "Model local build";
+the Space reads the published version from Hugging Face. To rebuild the example files:
+`python scripts/make_demo_discharges.py`.
+
+## A five-minute demo script
+
+1. **The question** (30 s), About tab: limited follow-up capacity at discharge; the app
+   ranks risk, it does not decide.
+2. **One patient** (90 s), Patient tab: the "low risk" example, then the "high risk"
+   example. Read the risk against the average, the tier, the reasons. Say that the
+   reasons are associations, not causes.
+3. **The worklist** (90 s), Worklist tab, no upload, 10% capacity: of the 2,000 test
+   discharges, the list reaches clearly more readmissions than calling at random. Then
+   load `ward_one_day.csv`: four calls for a ward's day, with risk and main reason.
+4. **The evidence** (60 s), Evidence tab: 565 of 2,216 test readmissions reached with
+   10% capacity, 229 more than the LACE score; calibration (11.5% estimated against
+   11.2% observed); the fairness figure (older patients' readmissions reach the High
+   tier less often).
+5. **The limits** (30 s): 1999-2008 US data, readmissions outside the network recorded
+   as "no", most High-tier patients are not readmitted; a clinician reviews every list.
