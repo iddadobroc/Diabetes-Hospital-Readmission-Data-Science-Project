@@ -97,6 +97,9 @@ CONFIG = json.loads(Path(fetch("config.json")).read_text())
 METRICS = json.loads(Path(fetch("metrics.json")).read_text())
 SAMPLE_PATH = fetch("sample_discharges.csv")
 FIGURES = HERE / "figures" if (HERE / "figures").exists() else HERE.parent / "reports" / "figures"
+# Synthetic discharges for the worklist (scripts/make_demo_discharges.py)
+EXAMPLES = HERE / "examples"
+EXAMPLE_FILES = ["ward_one_day.csv", "hospital_one_week.csv", "minimal_columns.csv"]
 MAPPINGS = {
     col: {int(k): v for k, v in m.items()} for col, m in CONFIG["mappings"].items()
 }
@@ -343,7 +346,10 @@ def worklist_chart(n, k, reached, random_reached, observed):
 def build_worklist(file, capacity):
     """Rank the discharges of the file (or of the sample) and cut at the capacity."""
     data = read_discharges(file if file else SAMPLE_PATH)
-    out_of_scope = data["discharge_disposition_id"].astype(int).isin(DEATH_OR_HOSPICE)
+    if "discharge_disposition_id" in data.columns:
+        out_of_scope = data["discharge_disposition_id"].astype(int).isin(DEATH_OR_HOSPICE)
+    else:  # the column takes its typical value later, which is never death or hospice
+        out_of_scope = pd.Series(False, index=data.index)
     data = data[~out_of_scope].reset_index(drop=True)
     prepared = prepare_discharges(data, TYPICAL, MAPPINGS)
     X = prepared[FEATURES]
@@ -490,7 +496,8 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
                 go = gr.Button("Estimate the risk", variant="primary")
             with gr.Column(scale=3):
                 answer = gr.Markdown()
-                chart = gr.Plot(label="Risk and reasons")
+                # No Gradio label: its badge would cover the title of the IBCS page
+                chart = gr.Plot(label="Risk and reasons", show_label=False)
         inputs = [age, discharge, source, days, inpatient, emergency, outpatient, meds,
                   labs, diagnoses, diagnosis, a1c, insulin, specialty]
         gr.Examples(
@@ -516,15 +523,24 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
             "`diabetic_data.csv`; `?` for missing values), or use 2,000 sample "
             "discharges from the test patients. Columns that are missing take a "
             "typical value; a `readmitted` column, if present, shows what the list "
-            "would really have caught."
+            "would really have caught. To try an upload, pick one of the example "
+            "files below: synthetic discharges, recombined from parts of different "
+            "training records, without the outcome."
         )
         with gr.Row():
             upload = gr.File(file_types=[".csv"], label="Discharges (CSV, optional)")
             capacity = gr.Slider(5, 30, value=10, step=1,
                                  label="Follow-up capacity, % of discharges")
+        gr.Examples(
+            examples=[[str(EXAMPLES / name)] for name in EXAMPLE_FILES
+                      if (EXAMPLES / name).exists()],
+            inputs=[upload],
+            label="Example files: one ward in one day (40), the hospital in one week "
+                  "(300), a file with only 10 columns (25)",
+        )
         run = gr.Button("Build the call list", variant="primary")
         summary = gr.Markdown()
-        list_chart = gr.Plot(label="Readmissions reached")
+        list_chart = gr.Plot(label="Readmissions reached", show_label=False)
         table = gr.Dataframe(label="Call list, highest risk first", wrap=True)
         gr.Markdown(f"<small>{FOOTNOTE}</small>")
         run.click(build_worklist, [upload, capacity], [summary, list_chart, table])
@@ -533,7 +549,9 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
         gr.Markdown(evidence_markdown())
         for name, caption in FIGURE_FILES:
             if (FIGURES / name).exists():
-                gr.Image(str(FIGURES / name), label=caption, show_label=True,
+                # The caption above the image: a label badge would cover the IBCS title
+                gr.Markdown(f"**{caption}**")
+                gr.Image(str(FIGURES / name), label=caption, show_label=False,
                          buttons=["download"])
     with gr.Tab("About"):
         gr.Markdown(ABOUT)
