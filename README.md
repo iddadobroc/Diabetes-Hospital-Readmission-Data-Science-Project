@@ -13,8 +13,8 @@ clinical score** and 343 more than choosing at random.
 |---|---|
 | Live demo (Gradio Space) | `https://huggingface.co/spaces/davidecorbo/diabetes-readmission-app` |
 | Model repository and card | `https://huggingface.co/davidecorbo/diabetes-readmission-model` · [docs/model_card.md](docs/model_card.md) |
-| How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) (tabs, worklist CSV format, five-minute demo script) |
-| Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) (meaning, values, use in the model) |
+| How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) · [PDF](docs/demo_guide.pdf) (tabs, worklist CSV format, five-minute demo script) |
+| Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) · [PDF](docs/data_dictionary.pdf) (meaning, values, use in the model) |
 | Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-034) |
 | Course brief and project plan | [docs/](docs/) |
 
@@ -68,6 +68,7 @@ flowchart LR
 | `LA_Models/` | The first modelling stream (Luís); its test evaluation of 2026-10-14 is recorded in D-031 |
 | `train.py`, `check_quality.py`, `scripts/fetch_data.py` | The pipeline run by GitHub Actions |
 | `scripts/make_demo_discharges.py` | Writes the synthetic discharge files of the worklist demo (`space/examples/`) |
+| `scripts/docs_to_pdf.py` | Prints the demo guide and the data dictionary to PDF (re-run after editing them) |
 | `space/` | The Gradio app (`app.py`), its Space configuration and `examples/` (synthetic discharges for the worklist) |
 | `tests/` | `test_src.py` (rules and leakage, no data needed), `test_data.py` (the raw file), `test_model.py` (the trained model) |
 | `docs/` | Decision log, model card, demo guide, data dictionary, course brief, project plan |
