@@ -95,6 +95,23 @@ patients is a direction to watch, not a proven disparity. Groups under 500 encou
 (Asian, Hispanic, Other, Unknown race) are too small to assess; gender Unknown/Invalid
 (3 encounters) is not reported.
 
+## Monitoring (plan for a deployed version)
+
+The quality gate checks this version once, on past patients; it does not notice if the
+patients, the coding or the practice change. A deployment would log every scored
+discharge (encounter, model version, risk, tier), join the outcome when it is known
+(30 days after discharge plus the recording delay), and review one page per month with
+a named clinical owner (decision log D-035):
+
+| What | Known | Signal | Action |
+|---|---|---|---|
+| Inputs: previous stays, discharge destination, admission source, age band, missing specialty and payer | At once | Population stability index above 0.2 | Check the data feed and the coding |
+| Scores: share of discharges in the High tier | At once | Outside 7-13% (10% expected) for two months | Recompute the capacity cut-offs on recent scores |
+| Calibration: observed rate against mean estimated risk, overall and by group | After the outcomes | Gap above 1 pp for two months (2 pp in one group) | Recalibrate on recent outcomes; review the group |
+| Ranking: readmissions reached by the High tier, PR-AUC | After the outcomes, per quarter | Below 0.20 (the gate lines) | Retrain through the same pipeline and gate, new version tag |
+
+Not implemented in this prototype, and not testable on this dataset, which has no dates.
+
 ## Limitations
 
 - **Ranking, not certainty:** in the High tier 71% of the patients are not readmitted.
@@ -113,6 +130,11 @@ patients is a direction to watch, not a proven disparity. Groups under 500 encou
 - **Explanations** (TreeSHAP contributions shown by the app) describe associations in
   the data, not causes.
 - **Serialization:** `model.joblib` is a pickle; load it only from this repository.
+
+## Authors
+
+Group EDSB26_G19, NOVA IMS Enterprise Data Science Bootcamp 2026: Davide Corbo
+(20251702), Luis Alcaide (20251865), Carlota Camarate (20251901), Libi Goren (20250932).
 
 ## Citation
 
