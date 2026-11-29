@@ -29,8 +29,11 @@ from mistune.plugins.table import table_in_list
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [ROOT / "docs" / "demo_guide.md", ROOT / "docs" / "data_dictionary.md"]
-FOOTER = (
-    "NOVA IMS, Enterprise Data Science Bootcamp 2026 · Diabetes readmission project"
+FOOTER = "NOVA IMS, Enterprise Data Science Bootcamp 2026 · group EDSB26_G19"
+# Every submitted deliverable names each student with their number (course, W1)
+TEAM = (
+    "Davide Corbo (20251702) · Luis Alcaide (20251865) · "
+    "Carlota Camarate (20251901) · Libi Goren (20250932)"
 )
 
 # Chrome first: on some Windows machines headless Edge exits without writing the file
@@ -128,7 +131,7 @@ def to_html(md_path):
     header = (
         f"<h1>{html.escape(title)}</h1>"
         f'<div class="meta">{FOOTER} · generated {date.today():%Y-%m-%d} from '
-        f"<code>{md_path.relative_to(ROOT).as_posix()}</code></div>"
+        f"<code>{md_path.relative_to(ROOT).as_posix()}</code><br>{TEAM}</div>"
     )
     return PAGE.format(
         title=html.escape(title), css=CSS, header=header, toc=toc, body=body

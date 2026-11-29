@@ -1,6 +1,13 @@
 # Diabetes Hospital Readmission — which patients to follow up first
 
-NOVA IMS, Enterprise Data Science Bootcamp 2026, group project.
+NOVA IMS, Enterprise Data Science Bootcamp 2026, group project **EDSB26_G19**.
+
+| Student | Number |
+|---|---|
+| Davide Corbo | 20251702 |
+| Luis Alcaide | 20251865 |
+| Carlota Camarate | 20251901 |
+| Libi Goren | 20250932 |
 
 **Decision.** At discharge, the Director of Care Quality of a hospital network must decide
 which diabetic patients get extra follow-up, with capacity for only some of them.
@@ -15,7 +22,7 @@ clinical score** and 343 more than choosing at random.
 | Model repository and card | `https://huggingface.co/davidecorbo/diabetes-readmission-model` · [docs/model_card.md](docs/model_card.md) |
 | How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) · [PDF](docs/demo_guide.pdf) (tabs, worklist CSV format, five-minute demo script) |
 | Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) · [PDF](docs/data_dictionary.pdf) (meaning, values, use in the model) |
-| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-034) |
+| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-035) |
 | Course brief and project plan | [docs/](docs/) |
 
 ## Results
@@ -154,4 +161,5 @@ From the open entries of the decision log: statistical comparison of models with
 patient-level bootstrap (D-020), nested grouped CV (D-021), decision curve analysis
 (D-022), ranking objectives tuned on the capacity (D-023), comorbidity features
 (D-024), the three-level outcome (D-025), conformal risk intervals (D-027), fairness
-by intersections of groups (D-028), and monitoring the calibration on new discharges.
+by intersections of groups (D-028), and implementing the monitoring plan of D-035
+(model card, Monitoring).
