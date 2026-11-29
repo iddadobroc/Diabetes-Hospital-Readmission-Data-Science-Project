@@ -489,12 +489,28 @@ FEATURE_HELP = {
         "whether the age band raised or lowered this patient's estimate."
     ),
     "discharge": (
-        "Where the patient goes when leaving the hospital: home; home with a home-health "
-        "service (a nurse visits at home); a skilled nursing facility (SNF: a care home "
-        "with nursing staff); a rehabilitation unit; another hospital; and so on. Patients "
-        "who die or go to hospice are not offered: they cannot be readmitted, so the "
-        "model does not score them. With previous inpatient stays, it is one of the two "
-        "factors that move the risk the most."
+        "Where the patient goes when leaving the hospital. With previous inpatient "
+        "stays, it is one of the two factors that move the risk the most. The less "
+        "obvious choices:\n"
+        "• Home health service: a nurse or therapist visits the patient at home.\n"
+        "• Home IV provider: at home, with drugs or fluids given through a vein "
+        "(e.g. antibiotics) by a home-infusion service.\n"
+        "• SNF (skilled nursing facility): a care home with nurses day and night.\n"
+        "• ICF (intermediate care facility): supervised living, less nursing than an "
+        "SNF.\n"
+        "• Nursing facility certified under Medicaid only: a care home paid by the US "
+        "public insurance for low-income people.\n"
+        "• Short term hospital: another acute-care hospital.\n"
+        "• Long term care hospital: a hospital for patients who need weeks of care.\n"
+        "• Medicare approved swing bed: same hospital, a bed switched from acute care "
+        "to nursing care.\n"
+        "• Psychiatric distinct part unit: the psychiatric ward of a hospital.\n"
+        "• Federal health care facility: e.g. a veterans' hospital.\n"
+        "• Left AMA: the patient left against medical advice, before the doctors "
+        "agreed to the discharge.\n"
+        "• Unknown: not recorded.\n"
+        "Death and hospice are not offered: those patients cannot be readmitted, so "
+        "the model does not score them."
     ),
     "source": (
         "How the patient arrived at the hospital: through the Emergency Room, sent by "
@@ -584,7 +600,8 @@ APP_CSS = """
   border: 1.5px solid currentColor; font: italic 600 12px/1 Georgia, serif;
   opacity: 0.75; cursor: help; vertical-align: middle; user-select: none; }
 .info-tip:hover, .info-tip:focus { opacity: 1; outline: none; }
-#feature-tip { position: fixed; z-index: 10000; max-width: 360px; padding: 10px 12px;
+#feature-tip { position: fixed; z-index: 10000; max-width: 400px; padding: 10px 12px;
+  white-space: pre-line;
   border-radius: 6px; background: #1F2328; color: #FAFAF7; font-size: 14px;
   font-family: var(--font, "Source Sans Pro", ui-sans-serif, system-ui, sans-serif);
   line-height: 1.45; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); display: none;
