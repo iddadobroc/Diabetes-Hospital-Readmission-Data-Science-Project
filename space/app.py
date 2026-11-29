@@ -431,6 +431,7 @@ def evidence_markdown():
     )
 
 
+FIGURE_HEIGHT = 640  # px; the figures are shown whole inside it (tallest: 1360 x 1056)
 FIGURE_FILES = [
     ("01_reached_at_capacity.png", "Model against baselines at 10% capacity"),
     ("02_capture_curve.png", "Readmissions reached by capacity"),
@@ -569,8 +570,11 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
             if (FIGURES / name).exists():
                 # The caption above the image: a label badge would cover the IBCS title
                 gr.Markdown(f"**{caption}**")
+                # A fixed height reserves the space before the picture loads: inside the
+                # Space's iframe, an image of unknown height at the bottom of the page was
+                # never loaded, and the page ended at its top edge
                 gr.Image(str(FIGURES / name), label=caption, show_label=False,
-                         buttons=["download"])
+                         buttons=["download"], height=FIGURE_HEIGHT)
     with gr.Tab("About"):
         gr.Markdown(ABOUT)
 
