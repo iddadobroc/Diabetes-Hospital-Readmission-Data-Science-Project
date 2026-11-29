@@ -345,15 +345,33 @@ def worklist_chart(n, k, reached, random_reached, observed):
 
 def build_worklist(file, capacity):
     """Rank the discharges of the file (or of the sample) and cut at the capacity."""
-    data = read_discharges(file if file else SAMPLE_PATH)
-    if "discharge_disposition_id" in data.columns:
-        out_of_scope = data["discharge_disposition_id"].astype(int).isin(DEATH_OR_HOSPICE)
-    else:  # the column takes its typical value later, which is never death or hospice
-        out_of_scope = pd.Series(False, index=data.index)
-    data = data[~out_of_scope].reset_index(drop=True)
-    prepared = prepare_discharges(data, TYPICAL, MAPPINGS)
-    X = prepared[FEATURES]
-    risk = MODEL.predict_proba(X)[:, 1]
+    # A file that cannot be scored gets a readable message, not a stack trace
+    try:
+        data = read_discharges(file if file else SAMPLE_PATH)
+    except Exception as err:
+        raise gr.Error(f"The file could not be read as a CSV ({err}).") from err
+    if data.empty:
+        raise gr.Error("The file has no discharges: one row per discharge is expected.")
+    try:
+        if "discharge_disposition_id" in data.columns:
+            out_of_scope = data["discharge_disposition_id"].astype(int).isin(DEATH_OR_HOSPICE)
+        else:  # the column takes its typical value later, never death or hospice
+            out_of_scope = pd.Series(False, index=data.index)
+        data = data[~out_of_scope].reset_index(drop=True)
+        if data.empty:
+            raise gr.Error("Every discharge of the file ends in death or hospice: "
+                           "they are out of scope, so there is nobody to rank.")
+        prepared = prepare_discharges(data, TYPICAL, MAPPINGS)
+        X = prepared[FEATURES]
+        risk = MODEL.predict_proba(X)[:, 1]
+    except gr.Error:
+        raise
+    except Exception as err:
+        raise gr.Error(
+            "Some values are not in the UCI format of diabetic_data.csv: ID columns as "
+            "integer codes, age as a band such as [70-80), counts as integers, '?' for "
+            f"missing values. See the demo guide. Details: {err}"
+        ) from err
     raw = raw_scores(MODEL, X)
     effect = contributions(inner_pipeline(MODEL), X, FEATURES).drop(columns="bias")
     n = len(data)
