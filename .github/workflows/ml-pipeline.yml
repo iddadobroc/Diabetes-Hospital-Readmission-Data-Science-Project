@@ -9,6 +9,10 @@
 #     ZeroGPU or CPU basic); the model repository is created by the first upload.
 # Release: git tag v1.0 && git push origin v1.0  (a tag cannot be reused: on a failure,
 # fix and push v1.1).
+#
+# Every action is pinned to the full commit SHA of a release (the tag is in the comment)
+# and the runner image to a fixed Windows version: a moving tag such as @v7 or
+# windows-latest can change under the pipeline without any commit (course, W10).
 
 name: ml-pipeline
 
@@ -32,7 +36,7 @@ jobs:
     # Windows, like the computer that ran 03_final_model: the Windows and Linux builds
     # of XGBoost do not train bit-identical models from the same data and seed, and the
     # published model must be the one whose numbers are presented (D-034, update).
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 40
     defaults:
       run:
@@ -42,10 +46,10 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Check out the code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
@@ -70,7 +74,7 @@ jobs:
         run: python check_quality.py
 
       - name: Keep the model of this run
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: model-${{ env.MODEL_VERSION }}
           path: models/
