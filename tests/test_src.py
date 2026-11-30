@@ -40,6 +40,7 @@ from features import (  # noqa: E402
     prepare_features,
     split_by_patient,
 )
+import llm  # noqa: E402
 from models import (  # noqa: E402
     CatBoostNativeClassifier,
     KerasMLPClassifier,
@@ -478,6 +479,33 @@ class TestCalibration(unittest.TestCase):
             pipe, self.X[fit], self.y[fit], self.X[cal], self.y[cal], return_raw=True
         )
         np.testing.assert_allclose(raw, raw_scores(model, self.X[cal]))
+
+
+class TestLanguageModelData(unittest.TestCase):
+    """The language model sees the features only, and each step its own patients."""
+
+    def test_text_ignores_identifiers_and_outcome(self):
+        cleaned = clean(raw_rows(2, readmitted=["<30", "NO"]))
+        first, second = llm.training_records(cleaned)
+        self.assertEqual(first["prompt"], second["prompt"])
+        self.assertEqual((first["completion"], second["completion"]), ("Yes", "No"))
+        self.assertNotIn("encounter", first["prompt"])
+        self.assertNotIn("patient nbr", first["prompt"])
+
+    def test_parts_and_balanced_sample(self):
+        rng = np.random.default_rng(0)
+        train = pd.DataFrame(
+            {
+                "patient_nbr": rng.integers(800, size=2000),
+                TARGET: (rng.random(2000) < 0.12).astype(int),
+            }
+        )
+        parts = llm.split_training_rows(train)
+        fit, calibration = (set(p["patient_nbr"]) for p in parts.values())
+        self.assertFalse(fit & calibration)
+        sample = llm.balanced_sample(parts["fit"])
+        self.assertEqual(sample[TARGET].mean(), 0.5)
+        self.assertTrue(set(sample["patient_nbr"]) <= fit)
 
 
 if __name__ == "__main__":
