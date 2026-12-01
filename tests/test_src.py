@@ -47,7 +47,9 @@ from models import (  # noqa: E402
     XGBAFTClassifier,
     with_seed,
 )
-from preprocessing import make_preprocessor  # noqa: E402
+from preprocessing import make_pipeline, make_preprocessor  # noqa: E402
+from scoring import contributions  # noqa: E402
+import selection  # noqa: E402
 
 
 def raw_rows(n=6, **columns):
@@ -506,6 +508,80 @@ class TestLanguageModelData(unittest.TestCase):
         sample = llm.balanced_sample(parts["fit"])
         self.assertEqual(sample[TARGET].mean(), 0.5)
         self.assertTrue(set(sample["patient_nbr"]) <= fit)
+
+
+class TestSelection(unittest.TestCase):
+    """The votes learn only from the rows given, and keep the useful, non-repeated ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        n = 4000
+        signal = rng.normal(size=n)
+        cls.y = (signal + rng.normal(size=n) > 1.3).astype(int)
+        cls.X = pd.DataFrame(
+            {
+                "signal": signal,
+                "copy": signal * 2 + 1,
+                "noise": rng.normal(size=n),
+                "useful_group": np.where(cls.y == 1, "a", rng.choice(["a", "b"], n)),
+                "noise_group": rng.choice(["x", "y", "z"], n),
+            }
+        )
+        cls.numeric = ["signal", "copy", "noise"]
+        cls.categorical = ["useful_group", "noise_group"]
+
+    def votes(self, rows=slice(None)):
+        return selection.vote(
+            self.X.iloc[rows], self.y[rows], self.numeric, self.categorical, keep=3
+        )
+
+    def test_useful_variables_get_more_votes_than_noise(self):
+        table = self.votes()
+        self.assertGreater(table.loc["signal", "votes"], table.loc["noise", "votes"])
+        self.assertGreater(
+            table.loc["useful_group", "votes"], table.loc["noise_group", "votes"]
+        )
+
+    def test_votes_depend_only_on_the_rows_given(self):
+        first = self.votes(slice(0, 2000))
+        shuffled_outside = self.X.copy()
+        shuffled_outside.iloc[2000:] = (
+            shuffled_outside.iloc[2000:].sample(frac=1, random_state=1).to_numpy()
+        )
+        again = selection.vote(
+            shuffled_outside.iloc[:2000],
+            self.y[:2000],
+            self.numeric,
+            self.categorical,
+            keep=3,
+        )
+        pd.testing.assert_frame_equal(first, again)
+
+    def test_a_repeated_variable_is_dropped(self):
+        table = self.votes()
+        kept = selection.select(table, self.X, 0, numeric=self.numeric)
+        self.assertEqual(len({"signal", "copy"} & set(kept)), 1)
+
+    def test_explanations_work_when_a_variable_is_left_out(self):
+        from xgboost import XGBClassifier
+
+        numeric, categorical = ["signal", "copy"], ["useful_group"]
+        pipe = make_pipeline(
+            "onehot",
+            XGBClassifier(n_estimators=5, n_jobs=1),
+            numeric=numeric,
+            categorical=categorical,
+            all_levels=(),
+        ).fit(self.X, self.y)
+        features = list(self.X.columns)
+        effect = contributions(pipe, self.X.head(50), features)
+        self.assertEqual(list(effect.columns), features + ["bias"])
+        self.assertTrue((effect[["noise", "noise_group"]] == 0).all().all())
+        raw = pipe.predict_proba(self.X.head(50))[:, 1]
+        np.testing.assert_allclose(
+            effect.sum(axis=1), np.log(raw / (1 - raw)), atol=1e-4
+        )
 
 
 if __name__ == "__main__":

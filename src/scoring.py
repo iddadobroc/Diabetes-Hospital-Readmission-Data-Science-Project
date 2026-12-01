@@ -82,7 +82,12 @@ def contributions(pipe, X, features):
         matches = [f for f in features if col == f or col.startswith(f + "_")]
         owner[col] = max(matches, key=len)
     frame = pd.DataFrame(values[:, :-1], columns=columns, index=X.index)
-    out = frame.T.groupby(pd.Series(owner)).sum().T[features]
+    # A feature the model does not use (feature selection) has no column: effect 0
+    out = (
+        frame.T.groupby(pd.Series(owner))
+        .sum()
+        .T.reindex(columns=features, fill_value=0.0)
+    )
     out["bias"] = values[:, -1]
     return out
 
