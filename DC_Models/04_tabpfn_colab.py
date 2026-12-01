@@ -1,7 +1,7 @@
 # %% [markdown]
 # # 04 — TabPFN on Colab: a tabular foundation model against tuned XGBoost
 #
-# > **This run: an experiment on Google Colab, GPU runtime NVIDIA L4 (24 GB).** TabPFN package from PyPI with the weights `tabpfn-v3.5-20260909` (TabPFN-3.5); scikit-learn 1.9.1 and XGBoost 3.4.1 (Linux build) for the project code. The three single contexts of Stage 5 alone took about 1 h 30 min (20,000, 40,000 and 59,814 rows: 3, 29 and 57 min). After the run the setup cell was tidied (the Prior Labs key is read there from the Colab secret, instead of in an extra cell before Stage 3; the Hugging Face login, no longer needed, was removed): no computation changed. The conclusions are at the end and in D-036 of the decision log.
+# > **This run: an experiment on Google Colab, GPU runtime NVIDIA L4 (24 GB).** TabPFN package from PyPI with the weights `tabpfn-v3.5-20260909` (TabPFN-3.5); scikit-learn 1.9.1 and XGBoost 3.4.1 (Linux build) for the project code. The three single contexts of Stage 5 alone took about 1 h 30 min (20,000, 40,000 and 59,814 rows: 3, 29 and 57 min). After the run the setup cell was tidied (the Prior Labs key is read there from the Colab secret, instead of in an extra cell before Stage 3; the Hugging Face login, no longer needed, was removed): no computation changed. The conclusions are at the end and in D-037 of the decision log.
 #
 # **A post-hoc experiment, on validation only.** The deployed model (tuned XGBoost,
 # D-019, D-032) was chosen on validation and measured once on the test set. This
@@ -369,7 +369,7 @@ pd.DataFrame(p_val, index=val["encounter_id"]).assign(y=y_val.to_numpy()).to_csv
 # Stage 6 for the patient bootstrap.
 
 # %% [markdown]
-# ## Stage 6. Conclusions (recorded in D-036)
+# ## Stage 6. Conclusions (recorded in D-037)
 #
 # | Validation, 19,727 discharges | PR-AUC | ROC-AUC | Recall top 10% |
 # |---|---:|---:|---:|
@@ -402,7 +402,7 @@ pd.DataFrame(p_val, index=val["encounter_id"]).assign(y=y_val.to_numpy()).to_csv
 #    constant at the base rate (0.101); the raw XGBoost probabilities are inflated by
 #    `scale_pos_weight` and are deployed only after isotonic calibration.
 #
-# **Decision (proposed, D-036): tuned XGBoost stays the deployed model; TabPFN-3.5 with
+# **Decision (proposed, D-037): tuned XGBoost stays the deployed model; TabPFN-3.5 with
 # the whole train as context is the challenger.** Reasons:
 #
 # - *Protocol.* The test set was opened once for the final model (D-031, D-032). Swapping

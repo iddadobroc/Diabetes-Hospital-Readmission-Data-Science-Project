@@ -57,7 +57,8 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-033 | Deployment: GitHub Actions, Hugging Face model repository and Gradio Space | Accepted |
 | D-034 | One XGBoost thread, so that every machine builds the same model | Accepted |
 | D-035 | Monitoring plan for a deployed version | Proposed |
-| D-036 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed) |
+| D-036 | A fine-tuned language model as a challenger, recipe fixed before validation | Proposed |
+| D-037 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed) |
 
 ---
 
@@ -294,9 +295,21 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 - **Presentation:** one IBCS page per month, periods on the horizontal axis, AC solid against FC hatched, the variance in pp.
 - **Limits:** the dataset has no dates, so the plan cannot be back-tested on it (a pseudo-temporal split by `encounter_id` is only approximately chronological, D-026); thresholds other than the gate lines are conventions (PSI 0.2) to be set with the owner.
 
-## D-036 — TabPFN, a tabular foundation model, as challenger of the deployed XGBoost
+## D-036 — A fine-tuned language model as a challenger, recipe fixed before validation
+- **Date:** 2026-11-28 · **Status:** Proposed · **Implemented in:** `src/llm.py`, `LA_Models/02_nemotron_finetuning.ipynb`, `LA_Models/Llama-Nemotron-4B-readmission/`
+- **Decision:** Test `nvidia/Llama-3.1-Nemotron-Nano-4B-v1.1` (4-bit, MLX, Apple M1 Pro), as published and with LoRA fine-tuning. Each discharge is the text of its `FEATURES`; the score is P("Yes") against P("No"). Scores are computed in float32 (in bfloat16 they come in coarse steps).
+- **Data:** the training patients are cut by patient into fit / calibration (about 85 / 15%). The weights learn from fit (all readmissions plus as many other rows, because the trainer has no class weights); calibration fits the isotonic calibrator and the capacity cut-offs.
+- **Recipe:** one configuration, not searched: LoRA on 16 layers, learning rate 1e-5, batch 4, one epoch, no early stopping (D-017). Three configurations were estimated at about 33 hours on this computer against about 20 for one.
+- **Evaluation:** validation, after the calibrators are saved, against XGBoost, logistic regression and LACE, plus an XGBoost fitted on the same rows; random order and lift, 5-seed noise and fairness as in `03_final_model`, and a paired bootstrap by patient. Part of this reporting was added after the first look, on the same saved scores. The test set is not used (opened in D-032).
+- **Limitations:** no hyperparameter of the language model was tuned, while XGBoost was, so a better configuration may exist; the pretrained weights may have seen this public dataset, which cannot be ruled out; XGBoost was chosen with the help of validation (D-019), which may favour it slightly. One training run, no k-fold: not tested with the 4-of-5 folds rule of D-015.
+- **Results (validation, 19,727 rows, `<30` rate 0.114):** PR-AUC: XGBoost 0.226, logistic regression 0.210, XGBoost on the Nemotron rows 0.210, Nemotron fine-tuned 0.178, LACE 0.139, random 0.114, Nemotron original 0.111. Fine-tuned minus (95%, patient bootstrap): XGBoost -0.064 to -0.034; logistic regression -0.048 to -0.018; XGBoost on the same rows -0.044 to -0.019; LACE +0.029 to +0.049; original +0.056 to +0.078. XGBoost over 5 seeds: 0.2278 ± 0.0010. Calling 10% of the discharges reaches 390 readmissions against 539 with XGBoost.
+- **Fairness (groups of at least 500 discharges):** the High tier of the fine-tuned model reaches fewer readmissions than that of XGBoost in every group, as it does overall, with the largest gap under 50 years (0.126 against 0.344).
+- **Conclusion:** fine-tuning works, but XGBoost stays. The language model is not published to Hugging Face and not added to the app: it ranks worse, and the full model is several GB and needs a GPU to serve.
+- **Distribution:** only the fine-tuned part (29 MB), its calibrator and the licences of the base model are committed to GitHub. The pipeline publishes `models/` and `space/` only, so it never publishes that folder.
+
+## D-037 — TabPFN, a tabular foundation model, as challenger of the deployed XGBoost
 - **Date:** 2026-12-01 · **Status:** Proposed (XGBoost stays deployed; TabPFN recorded as challenger) · **Notebook:** `DC_Models/04_tabpfn_colab` (run on Google Colab, NVIDIA L4 GPU)
-- **Problem:** Could a pretrained tabular foundation model rank the discharges better than tuned XGBoost (D-019)? `02_model_exploration` had left TabPFN out (row limit, GPU, licence) as a possible last experiment.
+- **Problem:** Could a pretrained tabular foundation model rank the discharges better than tuned XGBoost (D-019)? `02_model_exploration` had left TabPFN out (row limit, GPU, licence) as a possible last experiment. The second pretrained challenger after the language model of D-036: unlike it, TabPFN reads the table as numbers, not as text.
 - **Experiment:** TabPFN-3.5 (Prior Labs, weights `tabpfn-v3.5-20260909`) on an L4 GPU (24 GB). Same cleaning and frozen split (fingerprints checked), ordinal preprocessing fitted on the context rows inside the `Pipeline` (D-014), categorical columns declared to TabPFN. The context is a sample of **training patients** (whole patients, `GroupShuffleSplit`) or the whole train; scored on validation only. The test patients are never read, so the reported test numbers do not change (D-015, D-032).
 - **Evidence (validation, 19,727 discharges, 2,252 readmissions):**
 

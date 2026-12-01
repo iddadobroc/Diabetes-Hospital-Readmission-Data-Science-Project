@@ -1,0 +1,5 @@
+# The language-model experiment (LA_Models/02_nemotron_finetuning.ipynb), on top of
+# requirements.txt. Apple Silicon only (MLX). Not used by the GitHub pipeline.
+mlx-lm==0.32.2
+mlx==0.32.5
+transformers==5.24.1
