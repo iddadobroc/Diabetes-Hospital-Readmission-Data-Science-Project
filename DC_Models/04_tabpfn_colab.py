@@ -38,6 +38,7 @@
 # | 4 | Comparison and what to write in the decision log | validation |
 # | 5 | Larger contexts (20,000 rows to the whole train), XGBoost seed band, a blend | train → validation |
 # | 6 | Conclusions | |
+# | 7 | Paired patient bootstrap of the saved predictions (run locally, no GPU) | validation |
 
 # %% [markdown]
 # ## Stage 0. Colab setup
@@ -396,6 +397,8 @@ pd.DataFrame(p_val, index=val["encounter_id"]).assign(y=y_val.to_numpy()).to_csv
 #    is about one to three standard errors, depending on how correlated the two
 #    models are. Eight variants were also compared on the same validation set, so the
 #    best one is somewhat optimistic.
+#    **Settled in Stage 7:** the paired bootstrap, from the predictions saved by a
+#    second run, puts the PR-AUC gain between +0.010 and +0.025.
 # 4. **The blend does not beat TabPFN alone** in PR-AUC; it has the best recall in the
 #    top 10%, by 0.003, which is noise.
 # 5. **Calibration out of the box.** TabPFN's Brier score (0.095) is below that of a
@@ -424,3 +427,102 @@ pd.DataFrame(p_val, index=val["encounter_id"]).assign(y=y_val.to_numpy()).to_csv
 # TabPFN's internal ensemble; then, only if the gain holds, the calibration rehearsal
 # and a written rule before any further use of the test set.
 #
+
+# %% [markdown]
+# ## Stage 7. Paired patient bootstrap (run locally from the saved predictions)
+#
+# A second run on Colab (L4) repeated Stages 0-2 and the whole-train context of Stage 5
+# and saved `tabpfn_validation_predictions.csv`; it reproduced the numbers above to the
+# fourth decimal. This cell needs no GPU: it reads the saved predictions and was run on
+# a laptop, after Stage 1, with the method of D-036 (1,000 resamples of whole patients,
+# the same draws for every model, 95% percentile interval of the paired difference).
+#
+# **Result.** TabPFN with the whole train as context ranks the validation discharges
+# better than tuned XGBoost: PR-AUC +0.018 (95% interval +0.010 to +0.025) and ROC-AUC
+# +0.013 (+0.008 to +0.019), positive in every resample. In the top 10% (the High tier)
+# it reaches 556 readmissions against 533: +0.010 of recall, but that interval
+# (-0.003 to +0.019) still includes 0. The blend gains less in PR-AUC (+0.012) but is the
+# only model whose High tier reaches clearly more readmissions than XGBoost (+0.013,
+# +0.004 to +0.020; 562 against 533). The paired error of the PR-AUC difference
+# (0.004) is a third of the error of one model (0.011), since both score the same
+# patients. Two limits remain: the eight variants were compared on this same set, so
+# the interval of the best one is optimistic; and the test was not used (D-015).
+#
+# **What it changes (D-037, update).** The condition of "what would change our mind"
+# on the gain is met. The deployment reasons are not: the cost of every prediction on
+# a GPU, no exact per-patient reasons, the non-commercial licence of the weights, and a
+# second look at the test. XGBoost stays deployed; TabPFN is a challenger with a proven
+# gain on validation.
+
+# %%
+from sklearn.metrics import average_precision_score, roc_auc_score  # noqa: E402
+
+# The predictions saved by Stage 5 (on Colab in the working folder; locally in DC_Models)
+PRED = next(
+    p
+    for p in [Path("tabpfn_validation_predictions.csv"),
+              PROJECT / "DC_Models" / "tabpfn_validation_predictions.csv"]
+    if p.exists()
+)  # fmt: skip
+pred = pd.read_csv(PRED)
+rows = val.reset_index(drop=True)
+assert (pred["encounter_id"].to_numpy() == rows["encounter_id"].to_numpy()).all()
+y = rows[TARGET].to_numpy()
+assert (pred["y"].to_numpy() == y).all()
+
+columns = {
+    "XGBoost": "XGBoost, full train",
+    "TabPFN": "TabPFN, 59,814 rows",
+    "Blend": "Blend: XGBoost + TabPFN, 59,814 rows (ranks)",
+    "XGBoost, 9,876 rows": "XGBoost, 9,876 rows",
+    "TabPFN, 9,876 rows": "TabPFN, 9,876 rows",
+}
+score = {name: pred[col].to_numpy() for name, col in columns.items()}
+
+
+def recall_top10(y, s):
+    """Share of the readmissions among the 10% highest scores (the High tier)."""
+    called = np.argsort(-s, kind="stable")[: int(np.ceil(0.10 * len(y)))]
+    return y[called].sum() / y.sum()
+
+
+def metrics(y, s):
+    return average_precision_score(y, s), roc_auc_score(y, s), recall_top10(y, s)
+
+
+# Resample whole patients, 1,000 times, the same draws for every model (as in D-036)
+patients = list(rows.groupby(GROUP).indices.values())
+rng = np.random.default_rng(42)
+draws = [
+    np.concatenate(
+        [patients[i] for i in rng.integers(len(patients), size=len(patients))]
+    )
+    for _ in range(1000)
+]
+boot = {
+    name: np.array([metrics(y[i], s[i]) for i in draws]) for name, s in score.items()
+}
+
+pairs = [
+    ("TabPFN", "XGBoost"),
+    ("Blend", "XGBoost"),
+    ("TabPFN", "Blend"),
+    ("TabPFN, 9,876 rows", "XGBoost, 9,876 rows"),
+]
+table = {}
+for a, b in pairs:
+    diff = boot[a] - boot[b]
+    low, high = np.percentile(diff, [2.5, 97.5], axis=0)
+    point = np.subtract(metrics(y, score[a]), metrics(y, score[b]))
+    for j, metric in enumerate(["PR-AUC", "ROC-AUC", "Recall top 10%"]):
+        table[(f"{a} minus {b}", metric)] = {
+            "difference": point[j],
+            "95% low": low[j],
+            "95% high": high[j],
+            "share > 0": (diff[:, j] > 0).mean(),
+        }
+print(
+    f"{len(y):,} validation discharges, {y.sum():,} readmissions, "
+    f"{len(patients):,} patients; 1,000 patient resamples\n"
+)
+print(pd.DataFrame(table).T.round(4).to_string())
