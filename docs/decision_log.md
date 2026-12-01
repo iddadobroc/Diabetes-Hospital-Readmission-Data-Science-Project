@@ -57,6 +57,7 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-033 | Deployment: GitHub Actions, Hugging Face model repository and Gradio Space | Accepted |
 | D-034 | One XGBoost thread, so that every machine builds the same model | Accepted |
 | D-035 | Monitoring plan for a deployed version | Proposed |
+| D-036 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed) |
 
 ---
 
@@ -292,6 +293,31 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 - **Owner:** a named clinical owner reviews the monthly page with the data team; the decision to recalibrate or retrain is theirs.
 - **Presentation:** one IBCS page per month, periods on the horizontal axis, AC solid against FC hatched, the variance in pp.
 - **Limits:** the dataset has no dates, so the plan cannot be back-tested on it (a pseudo-temporal split by `encounter_id` is only approximately chronological, D-026); thresholds other than the gate lines are conventions (PSI 0.2) to be set with the owner.
+
+## D-036 — TabPFN, a tabular foundation model, as challenger of the deployed XGBoost
+- **Date:** 2026-12-01 · **Status:** Proposed (XGBoost stays deployed; TabPFN recorded as challenger) · **Notebook:** `DC_Models/04_tabpfn_colab` (run on Google Colab, NVIDIA L4 GPU)
+- **Problem:** Could a pretrained tabular foundation model rank the discharges better than tuned XGBoost (D-019)? `02_model_exploration` had left TabPFN out (row limit, GPU, licence) as a possible last experiment.
+- **Experiment:** TabPFN-3.5 (Prior Labs, weights `tabpfn-v3.5-20260909`) on an L4 GPU (24 GB). Same cleaning and frozen split (fingerprints checked), ordinal preprocessing fitted on the context rows inside the `Pipeline` (D-014), categorical columns declared to TabPFN. The context is a sample of **training patients** (whole patients, `GroupShuffleSplit`) or the whole train; scored on validation only. The test patients are never read, so the reported test numbers do not change (D-015, D-032).
+- **Evidence (validation, 19,727 discharges, 2,252 readmissions):**
+
+  | Model | PR-AUC | ROC-AUC | Recall top 10% |
+  |---|---:|---:|---:|
+  | XGBoost, 9,876 training rows | 0.1833 | 0.6158 | 0.1905 |
+  | TabPFN, the same 9,876 rows | 0.2178 | 0.6650 | 0.2247 |
+  | TabPFN, 6 contexts of 10,000 rows, averaged | 0.2242 | 0.6756 | 0.2322 |
+  | TabPFN, 19,865 rows | 0.2234 | 0.6711 | 0.2331 |
+  | TabPFN, 39,907 rows | 0.2412 | 0.6789 | 0.2411 |
+  | **TabPFN, whole train (59,814 rows)** | **0.2443** | **0.6839** | 0.2469 |
+  | Blend of ranks, XGBoost + TabPFN whole train | 0.2379 | 0.6806 | **0.2496** |
+  | Tuned XGBoost, whole train (5 seeds, Linux build) | 0.2271 ± 0.0008 | 0.6705 | 0.2367 |
+
+  - With the same rows TabPFN beats XGBoost by 0.035 PR-AUC; the size of one context matters more than averaging several small ones.
+  - With the whole train as context: +0.017 PR-AUC, +0.013 ROC-AUC, +0.010 recall in the top 10% (about 23 more of the 2,252 readmissions in the High tier). Its Brier score (0.095, uncalibrated) is below the base-rate constant (0.101).
+  - **Uncertainty.** A patient bootstrap of the XGBoost validation predictions (1,000 resamples of 13,998 patients) gives a standard error of 0.012 for PR-AUC, 0.007 for ROC-AUC and 0.010 for the recall in the top 10% (D-020, option a). The paired difference has a smaller error, but needs both models' predictions, which were not kept from this run: the gain is between one and three standard errors depending on the correlation of the two models. Eight variants were compared on the same validation set, so the best one is optimistic.
+  - **Cost.** Scoring validation with the whole train as context took 57 minutes on the L4 (about 0.17 s per discharge); TabPFN does not run at this size on a CPU. The 20,000- and 40,000-row contexts took 3 and 29 minutes.
+- **Decision (proposed):** Tuned XGBoost stays the deployed model; TabPFN-3.5 with the whole train as context is the **challenger**, reported in the slides. Reasons: (1) the test set was opened once for the final model (D-031, D-032): a swap would need its own calibration, capacity cut-offs and explanations rehearsed on validation, and a rule written before a second look at the test; (2) serving: the 2,000-row worklist of the app would take about 6 minutes on a GPU, against under a second for XGBoost on a CPU; (3) the app's per-patient reasons are exact TreeSHAP values (D-029), which TabPFN does not have; (4) the weights are free for non-commercial use only and need a Prior Labs key, and the pipeline of D-033 runs on a CPU runner.
+- **What would change our mind:** a paired patient bootstrap whose 95% interval for the PR-AUC gain excludes 0, confirmed by a second run with another context seed; then the calibration rehearsal of D-022 on TabPFN, and a deployment that can afford a GPU per scoring run.
+- **Next steps:** keep `tabpfn_validation_predictions.csv` of the next run and compute the paired bootstrap; try more estimators in TabPFN's internal ensemble.
 
 ## Research directions
 

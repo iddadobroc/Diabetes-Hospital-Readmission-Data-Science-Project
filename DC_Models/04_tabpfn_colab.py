@@ -1,19 +1,7 @@
-# ---
-# jupyter:
-#   accelerator: GPU
-#   colab:
-#     gpuType: T4
-#   jupytext:
-#     text_representation:
-#       extension: .py
-#       format_name: percent
-#   kernelspec:
-#     display_name: Python 3
-#     name: python3
-# ---
-
 # %% [markdown]
 # # 04 — TabPFN on Colab: a tabular foundation model against tuned XGBoost
+#
+# > **This run: an experiment on Google Colab, GPU runtime NVIDIA L4 (24 GB).** TabPFN package from PyPI with the weights `tabpfn-v3.5-20260909` (TabPFN-3.5); scikit-learn 1.9.1 and XGBoost 3.4.1 (Linux build) for the project code. The three single contexts of Stage 5 alone took about 1 h 30 min (20,000, 40,000 and 59,814 rows: 3, 29 and 57 min). After the run the setup cell was tidied (the Prior Labs key is read there from the Colab secret, instead of in an extra cell before Stage 3; the Hugging Face login, no longer needed, was removed): no computation changed. The conclusions are at the end and in D-036 of the decision log.
 #
 # **A post-hoc experiment, on validation only.** The deployed model (tuned XGBoost,
 # D-019, D-032) was chosen on validation and measured once on the test set. This
@@ -28,13 +16,15 @@
 # three constraints:
 #
 # - **GPU.** On CPU only a few thousand rows are allowed. Colab: *Runtime → Change
-#   runtime type → T4 GPU* (16 GB).
+#   runtime type → L4 GPU* (24 GB, the GPU of this run). Standard RAM is enough.
 # - **Context size.** Our training set has about 60,000 encounters; the context is a
 #   sample of **training patients** (`CONTEXT_ROWS`), never validation or test.
 # - **Licence.** The code is Apache 2.0; the recent weights are free for
-#   non-commercial use only (fine for a course project). They are downloaded from
-#   Hugging Face: accept the licence on the model page (`Prior-Labs/...`) and log in
-#   with a Hugging Face token when the next cell asks.
+#   non-commercial use only (fine for a course project). Before the first run: log
+#   in at https://ux.priorlabs.ai, accept the licence (Licenses tab), copy the API
+#   key (account page) and save it as a Colab secret named `TABPFN_TOKEN` (key icon
+#   in the left bar, notebook access on). The data stay on the Colab machine: the
+#   key only unlocks the download of the weights.
 #
 # Same rules as every notebook: same cleaning, same frozen split (fingerprints
 # checked), preprocessing inside a `Pipeline` fitted on the context rows only (D-014).
@@ -46,6 +36,8 @@
 # | 2 | Tuned XGBoost, the reference, on the full train and on the context sample | train → validation |
 # | 3 | TabPFN with one context, then an average of several contexts | train sample → validation |
 # | 4 | Comparison and what to write in the decision log | validation |
+# | 5 | Larger contexts (20,000 rows to the whole train), XGBoost seed band, a blend | train → validation |
+# | 6 | Conclusions | |
 
 # %% [markdown]
 # ## Stage 0. Colab setup
@@ -81,9 +73,23 @@ if IN_COLAB:
         check=True,
     )
     subprocess.run([sys.executable, "scripts/fetch_data.py"], check=True)
-    from huggingface_hub import login
 
-    login()  # a Hugging Face token (read access), after accepting the TabPFN licence
+# The Prior Labs API key unlocks the download of the weights (the data stay local).
+# On Colab: a secret named TABPFN_TOKEN (key icon, left bar) with notebook access on.
+if not os.environ.get("TABPFN_TOKEN"):
+    token = None
+    if IN_COLAB:
+        from google.colab import userdata
+
+        try:
+            token = userdata.get("TABPFN_TOKEN")
+        except Exception:  # secret missing, or notebook access not granted
+            print("No TABPFN_TOKEN secret readable: asking for the key instead.")
+    if not token:
+        from getpass import getpass
+
+        token = getpass("Prior Labs API key (https://ux.priorlabs.ai/account): ")
+    os.environ["TABPFN_TOKEN"] = token.strip()
 
 # %%
 import torch
@@ -224,7 +230,7 @@ pd.DataFrame(results).T
 # **Several contexts.** One sample of 10,000 rows sees a sixth of the training
 # patients. Averaging the predictions of `N_CONTEXTS` different patient samples uses
 # more of the training data (a bagging of contexts). With `N_CONTEXTS = 6` and 10,000
-# rows the samples cover most of the train; on a T4 count a few minutes per context.
+# rows the samples cover most of the train.
 
 # %%
 N_CONTEXTS = 6
@@ -269,3 +275,152 @@ print("Saved tabpfn_validation_predictions.csv (Colab: Files panel, then downloa
 # - If it **is** clearly better: it becomes a challenger. Deploying it would need its
 #   own calibration, capacity cut-offs and explanations, rehearsed on validation, and
 #   the test would be opened again only with a rule written before (D-032).
+
+# %% [markdown]
+# ## Stage 5. Larger contexts, the noise band, a blend
+# First run (L4): one context of 10,000 rows reached PR-AUC 0.218 (XGBoost on the same
+# rows 0.183), six contexts 0.224, XGBoost on the full train 0.226. The bagging curve
+# flattens after 3-4 contexts: more samples of the same size add little, so the next
+# question is the **size** of one context.
+#
+# 1. **Noise band.** XGBoost with 5 seeds *on this machine*: the Linux build trains a
+#    slightly different model from the Windows one (D-034), so the band of
+#    `03_final_model` (0.2285 ± 0.0012) is not the right yardstick here.
+# 2. **Context size.** One context of 20,000, 40,000 rows and the whole train (about
+#    60,000). Larger contexts need more GPU memory at prediction time, so the batch of
+#    scored rows shrinks; a size that does not fit is skipped, not fatal.
+# 3. **Blend.** The average of the *ranks* of XGBoost and of the best TabPFN: two very
+#    different models often make different mistakes. Ranks, not probabilities, since
+#    the two are on different scales (XGBoost is trained with `scale_pos_weight`).
+#
+# Every variant tried here is chosen on validation, so the best row is optimistic:
+# a gain smaller than the noise band is not a gain.
+
+# %%
+import time  # noqa: E402
+
+from scipy.stats import rankdata  # noqa: E402
+
+seed_pr = []
+for seed in [42, 0, 1, 2, 3]:
+    m = build_pipeline(seed).fit(X_train, y_train)
+    seed_pr.append(scores(y_val, m.predict_proba(X_val)[:, 1])["pr_auc"])
+band = pd.Series(seed_pr, index=[42, 0, 1, 2, 3], name="pr_auc")
+print(
+    f"XGBoost, 5 seeds on this machine: PR-AUC {band.mean():.4f} ± {band.std():.4f} "
+    f"(range {band.min():.4f}..{band.max():.4f})"
+)
+
+
+# %%
+def predict_in_batches_sized(model, X, batch):
+    """`predict_in_batches` with an explicit batch size."""
+    out = [
+        model.predict_proba(X.iloc[i : i + batch])[:, 1]
+        for i in range(0, len(X), batch)
+    ]
+    return np.concatenate(out)
+
+
+SIZES = [20_000, 40_000, len(train)]
+for rows in SIZES:
+    ctx = patient_sample(train, rows, SEED)
+    batch = 2_000 if rows <= 20_000 else 500
+    start = time.time()
+    try:
+        model = make_tabpfn(SEED).fit(ctx[FEATURES], ctx[TARGET])
+        p = predict_in_batches_sized(model, X_val, batch)
+    except torch.cuda.OutOfMemoryError:
+        print(f"{len(ctx):,} rows: out of GPU memory, skipped")
+        continue
+    finally:
+        torch.cuda.empty_cache()
+    name = f"TabPFN, {len(ctx):,} rows"
+    p_val[name] = p
+    results[name] = {k: scores(y_val, p)[k] for k in METRICS}
+    print(
+        f"{name}: PR-AUC {results[name]['pr_auc']:.4f} "
+        f"in {(time.time() - start) / 60:.1f} min"
+    )
+
+# %%
+tabpfn_rows = [n for n in results if n.startswith("TabPFN")]
+best_tabpfn = max(tabpfn_rows, key=lambda n: results[n]["pr_auc"])
+blend = (rankdata(p_val["XGBoost, full train"]) + rankdata(p_val[best_tabpfn])) / (
+    2 * len(X_val)
+)
+name = f"Blend: XGBoost + {best_tabpfn} (ranks)"
+p_val[name] = blend
+results[name] = {k: scores(y_val, blend)[k] for k in METRICS}
+results[name]["brier"] = np.nan  # ranks are not probabilities
+
+board = pd.DataFrame(results).T.sort_values("pr_auc", ascending=False)
+board.loc["Random order"] = [y_val.mean(), 0.5, 0.10, y_val.mean(), np.nan]
+board["vs XGBoost band"] = (board["pr_auc"] - band.mean()) / band.std()
+display(board.round(4))
+pd.DataFrame(p_val, index=val["encounter_id"]).assign(y=y_val.to_numpy()).to_csv(
+    "tabpfn_validation_predictions.csv"
+)
+
+# %% [markdown]
+# **Reading the table.** `vs XGBoost band` is the gap to the mean of the 5 XGBoost
+# seeds, in standard deviations of that band. It measures only the noise of the
+# seed, not the noise of the sample of validation patients, which is larger: see
+# Stage 6 for the patient bootstrap.
+
+# %% [markdown]
+# ## Stage 6. Conclusions (recorded in D-036)
+#
+# | Validation, 19,727 discharges | PR-AUC | ROC-AUC | Recall top 10% |
+# |---|---:|---:|---:|
+# | TabPFN-3.5, one context = the whole train (59,814 rows) | **0.2443** | **0.6839** | 0.2469 |
+# | Blend of ranks, XGBoost + TabPFN | 0.2379 | 0.6806 | **0.2496** |
+# | Tuned XGBoost, whole train (5 seeds on this machine) | 0.2271 ± 0.0008 | 0.6705 | 0.2367 |
+# | Random order | 0.1142 | 0.5000 | 0.1000 |
+#
+# 1. **The size of the context is what matters.** One context of 10,000 rows: 0.218;
+#    six of them averaged: 0.224; one of 20,000: 0.223; 40,000: 0.241; the whole
+#    train: 0.244. With the same 9,876 rows TabPFN beats XGBoost by 0.035 (0.218
+#    against 0.183): it learns much more from few rows.
+# 2. **On the whole train TabPFN ranks better than XGBoost on every metric**: +0.017
+#    PR-AUC, +0.013 ROC-AUC, +0.010 recall in the top 10% (about 23 more of the 2,252
+#    validation readmissions reached by the High tier).
+# 3. **But the gain is not yet proven.** The seed band (± 0.0008) is not the right
+#    yardstick: the sample of validation patients is a larger source of noise. A
+#    patient bootstrap of the XGBoost predictions (1,000 resamples of the 13,998
+#    validation patients, computed locally) gives a standard error of **0.012** for
+#    PR-AUC, 0.007 for ROC-AUC and 0.010 for the recall in the top 10%. What decides is
+#    the standard error of the *paired difference*, which is smaller because both
+#    models score the same patients, but needs the predictions of both models
+#    (`tabpfn_validation_predictions.csv`, not kept from this run). Without them the gain
+#    is about one to three standard errors, depending on how correlated the two
+#    models are. Eight variants were also compared on the same validation set, so the
+#    best one is somewhat optimistic.
+# 4. **The blend does not beat TabPFN alone** in PR-AUC; it has the best recall in the
+#    top 10%, by 0.003, which is noise.
+# 5. **Calibration out of the box.** TabPFN's Brier score (0.095) is below that of a
+#    constant at the base rate (0.101); the raw XGBoost probabilities are inflated by
+#    `scale_pos_weight` and are deployed only after isotonic calibration.
+#
+# **Decision (proposed, D-036): tuned XGBoost stays the deployed model; TabPFN-3.5 with
+# the whole train as context is the challenger.** Reasons:
+#
+# - *Protocol.* The test set was opened once for the final model (D-031, D-032). Swapping
+#   the model after a comparison on validation would need its own calibration, capacity
+#   cut-offs and explanations rehearsed on validation, and a rule written before a
+#   second look at the test (D-015).
+# - *Serving.* Scoring the 19,727 validation rows with the whole train as context took
+#   57 minutes on an L4 GPU (about 0.17 s per discharge): the 2,000-row worklist of the
+#   app would take about 6 minutes on a GPU, and TabPFN does not run at this size on
+#   the CPU. XGBoost scores the same rows in under a second on a CPU.
+# - *Explanations.* The app shows TreeSHAP reasons per patient (D-029); TabPFN has no
+#   exact, fast equivalent (sampling-based SHAP would multiply the GPU time).
+# - *Licence and pipeline.* The weights are free for non-commercial use only and need a
+#   Prior Labs key; the GitHub pipeline (D-033) trains and checks the model on a CPU
+#   runner.
+#
+# **Next steps if the team wants to pursue it:** keep the predictions of the next run
+# and compute the paired patient bootstrap (D-020, option a); try more estimators in
+# TabPFN's internal ensemble; then, only if the gain holds, the calibration rehearsal
+# and a written rule before any further use of the test set.
+#

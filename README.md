@@ -22,7 +22,7 @@ clinical score** and 343 more than choosing at random.
 | Model repository and card | `https://huggingface.co/davidecorbo/diabetes-readmission-model` · [docs/model_card.md](docs/model_card.md) |
 | How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) · [PDF](docs/demo_guide.pdf) (tabs, worklist CSV format, five-minute demo script) |
 | Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) · [PDF](docs/data_dictionary.pdf) (meaning, values, use in the model) |
-| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-035) |
+| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-036) |
 | Course brief and project plan | [docs/](docs/) |
 
 ## Results
@@ -63,7 +63,8 @@ flowchart LR
 2. **No leakage by patient**: 71,518 patients have 101,766 encounters, so every split and cross-validation is grouped on `patient_nbr` (D-010, D-017); everything learned from data sits inside a scikit-learn `Pipeline` (D-014).
 3. **Model selection** (`DC_Models/02_model_exploration`): linear models, EBM, random forests, four boosting libraries, a survival model (XGBoost AFT), a Keras network and an ensemble, tuned on grouped CV of the training rows and compared on validation (D-015, D-019).
 4. **Final model** (`DC_Models/03_final_model`): tuned XGBoost, isotonic calibration (option chosen on validation before the test), tiers by capacity, baselines, TreeSHAP explanations, fairness audit, then the test set once (D-032).
-5. **Pipeline** (`.github/workflows/ml-pipeline.yml`, course W9-W10): data tests, `train.py`, model tests, quality gate on every push; a `v*` tag publishes the release, the Hugging Face model and the Space.
+5. **Challenger** (`DC_Models/04_tabpfn_colab`, Google Colab, L4 GPU): TabPFN-3.5 with the whole train as context ranks validation better than XGBoost (PR-AUC 0.244 against 0.227), not yet proven beyond the patient-sampling noise; XGBoost stays deployed (serving cost, explanations, licence, single test, D-036).
+6. **Pipeline** (`.github/workflows/ml-pipeline.yml`, course W9-W10): data tests, `train.py`, model tests, quality gate on every push; a `v*` tag publishes the release, the Hugging Face model and the Space.
 
 ## Repository
 
@@ -71,7 +72,7 @@ flowchart LR
 |---|---|
 | `src/` | Shared code imported by notebooks, `train.py` and the app: `data_prep.py` (loading), `features.py` (cleaning, derived features, split, fingerprints), `preprocessing.py` (pipelines), `models.py` (AFT, CatBoost, Keras wrappers), `evaluation.py` (metrics), `calibration.py` (calibration, capacity cut-offs), `final_model.py` (the final recipe, gate, LACE baseline), `scoring.py` (risk, tiers, reasons for new discharges), `ibcs.py` (IBCS charts) |
 | `notebooks/` | `01_eda_raw`, `02_data_cleaning` (step by step, frozen split), `03_eda_target` (target rates on training rows) |
-| `DC_Models/` | `01_cleaning_variants` (cleaning alternatives tested), `02_model_exploration` (model families), `03_final_model` (final model, single test evaluation, figures) |
+| `DC_Models/` | `01_cleaning_variants` (cleaning alternatives tested), `02_model_exploration` (model families), `03_final_model` (final model, single test evaluation, figures), `04_tabpfn_colab` (TabPFN foundation model against XGBoost, run on Colab with an L4 GPU, D-036) |
 | `LA_Models/` | The first modelling stream (Luís); its test evaluation of 2026-10-14 is recorded in D-031 |
 | `train.py`, `check_quality.py`, `scripts/fetch_data.py` | The pipeline run by GitHub Actions |
 | `scripts/make_demo_discharges.py` | Writes the synthetic discharge files of the worklist demo (`space/examples/`) |
@@ -107,6 +108,7 @@ pins the few libraries of the pipeline to the versions that produced every numbe
 | Cleaning, step by step | open `notebooks/02_data_cleaning.ipynb`, Run All | ~1 min |
 | Model families | `DC_Models/02_model_exploration.ipynb`, Run All (lower `N_ITER` to go faster) | ~45 min |
 | Final model, figures | `DC_Models/03_final_model.ipynb`, Run All | ~3 min |
+| TabPFN challenger | `DC_Models/04_tabpfn_colab.ipynb` on Google Colab (L4 GPU, Prior Labs key as the secret `TABPFN_TOKEN`), Run All | ~2 h |
 | Published model | `python train.py` then `python check_quality.py` | ~1 min |
 | The app, locally | `pip install gradio==6.32.0` then `python space/app.py` → http://127.0.0.1:7860 | |
 
@@ -161,5 +163,5 @@ From the open entries of the decision log: statistical comparison of models with
 patient-level bootstrap (D-020), nested grouped CV (D-021), decision curve analysis
 (D-022), ranking objectives tuned on the capacity (D-023), comorbidity features
 (D-024), the three-level outcome (D-025), conformal risk intervals (D-027), fairness
-by intersections of groups (D-028), and implementing the monitoring plan of D-035
-(model card, Monitoring).
+by intersections of groups (D-028), implementing the monitoring plan of D-035
+(model card, Monitoring), and a paired bootstrap of the TabPFN challenger (D-036).
