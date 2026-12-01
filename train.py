@@ -63,6 +63,7 @@ from final_model import (  # noqa: E402
     QUALITY_GATE,
     evaluate,
     fit_calibrated,
+    inner_pipeline,
     lace_input_columns,
     make_lace_model,
     raw_scores,
@@ -112,6 +113,10 @@ def main():
     model, _, reference_raw = fit_calibrated(PRIMARY, dev[FEATURES], dev[TARGET],
                                              dev[GROUP])
     cutoffs = capacity_cutoffs(reference_raw, CAPACITY)
+    # The variables the final model uses (all of FEATURES when there is no selection)
+    model_features = getattr(
+        inner_pipeline(model).named_steps["prep"], "kept_", FEATURES
+    )
     y = test[TARGET].to_numpy()
     p = model.predict_proba(test[FEATURES])[:, 1]
     raw_test = raw_scores(model, test[FEATURES])
@@ -151,7 +156,8 @@ def main():
     metrics_out = {
         "version": VERSION,
         "created": created,
-        "model": f"XGBoost, isotonic calibration option {PRIMARY}",
+        "model": f"XGBoost, isotonic calibration option {PRIMARY}, "
+        f"{len(model_features)} of {len(FEATURES)} features",
         "fitted_on": {"encounters": len(dev), "patients": int(dev[GROUP].nunique())},
         "test": {
             "encounters": len(test),
@@ -180,6 +186,7 @@ def main():
         "version": VERSION,
         "created": created,
         "features": FEATURES,
+        "model_features": model_features,
         "numeric": NUMERIC,
         "categorical": CATEGORICAL,
         "raw_columns": raw_columns,

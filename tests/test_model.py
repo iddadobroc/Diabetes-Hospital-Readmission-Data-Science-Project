@@ -5,7 +5,10 @@ They load `models/model.joblib` and are skipped when it is absent.
 """
 
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -79,6 +82,57 @@ class TestModel(unittest.TestCase):
         c = contributions(inner_pipeline(self.model), X, FEATURES)
         raw = raw_scores(self.model, X)[0]
         self.assertAlmostEqual(c.sum(axis=1).iloc[0], np.log(raw / (1 - raw)), places=4)
+
+    def test_variables_left_out_do_not_change_the_risk(self):
+        """The model reads only `model_features`; the other columns are ignored."""
+        used = set(self.config["model_features"])
+        X = self.discharge(number_inpatient=2)[FEATURES]
+        changed = X.copy()
+        for col in set(FEATURES) - used:
+            if col in self.config["numeric"]:
+                changed[col] = X[col] + 1
+            else:
+                changed[col] = [
+                    c for c in self.config["choices"][col] if c != X[col].iloc[0]
+                ][0]
+        np.testing.assert_allclose(
+            self.model.predict_proba(X), self.model.predict_proba(changed)
+        )
+        self.assertTrue(used <= set(FEATURES))
+
+    def test_the_app_bundle_can_load_the_model(self):
+        """The model loads with only the modules the workflow copies into the Space."""
+        workflow = (ROOT / ".github" / "workflows" / "ml-pipeline.yml").read_text()
+        modules = [
+            "features",
+            "data_prep",
+            "scoring",
+            "ibcs",
+            "selection",
+            "preprocessing",
+        ]
+        for name in modules:
+            self.assertIn(f"src/{name}.py", workflow)
+        with tempfile.TemporaryDirectory() as folder:
+            for name in modules:
+                shutil.copy(ROOT / "src" / f"{name}.py", folder)
+            code = (
+                "import sys, joblib; sys.path.insert(0, sys.argv[1]); "
+                "joblib.load(sys.argv[2])"
+            )
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    code,
+                    folder,
+                    str(MODELS / "model.joblib"),
+                ],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_same_numbers_as_the_notebook(self):
         """The test metrics equal those of 03_final_model when the test was opened."""

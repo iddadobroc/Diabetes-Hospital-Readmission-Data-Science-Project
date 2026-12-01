@@ -563,6 +563,47 @@ class TestSelection(unittest.TestCase):
         kept = selection.select(table, self.X, 0, numeric=self.numeric)
         self.assertEqual(len({"signal", "copy"} & set(kept)), 1)
 
+    def selector(self):
+        return selection.SelectedPreprocessor(
+            "onehot", 3, self.numeric, self.categorical, keep=3
+        )
+
+    def test_selector_keeps_the_input_format_and_ignores_the_rest(self):
+        pre = self.selector().fit(self.X, self.y)
+        self.assertTrue({"signal", "copy"} & set(pre.kept_))
+        self.assertNotIn("noise_group", pre.kept_)
+        dropped = [c for c in self.X if c not in pre.kept_]
+        changed = self.X.copy()
+        changed[dropped] = changed[dropped].iloc[::-1].to_numpy()
+        pd.testing.assert_frame_equal(pre.transform(self.X), pre.transform(changed))
+        # The same columns, in the same order, on rows it was not fitted on
+        self.assertEqual(
+            list(pre.transform(self.X.tail(5)).columns),
+            list(pre.transform(self.X.head(5)).columns),
+        )
+
+    def test_selector_learns_only_from_the_rows_it_is_fitted_on(self):
+        first = self.selector().fit(self.X.iloc[:2000], self.y[:2000])
+        other = self.X.copy()
+        other.iloc[2000:] = other.iloc[2000:].sample(frac=1, random_state=3).to_numpy()
+        again = self.selector().fit(other.iloc[:2000], self.y[:2000])
+        self.assertEqual(first.kept_, again.kept_)
+        # Cloning gives an unfitted copy: nothing is carried from one fit to the next
+        self.assertFalse(hasattr(clone(first), "kept_"))
+
+    def test_the_switch_of_the_final_model(self):
+        from sklearn.compose import ColumnTransformer
+
+        import final_model
+
+        off = final_model.build_pipeline(select=False)
+        on = final_model.build_pipeline(select=True)
+        self.assertIsInstance(off.named_steps["prep"], ColumnTransformer)
+        self.assertIsInstance(on.named_steps["prep"], selection.SelectedPreprocessor)
+        self.assertEqual(
+            off.named_steps["model"].get_params(), on.named_steps["model"].get_params()
+        )
+
     def test_explanations_work_when_a_variable_is_left_out(self):
         from xgboost import XGBClassifier
 

@@ -21,6 +21,7 @@ from xgboost import XGBClassifier
 from calibration import holdout_calibration, out_of_fold_calibration
 from features import GROUP
 from preprocessing import make_pipeline
+from selection import SelectedPreprocessor
 from scoring import (  # noqa: F401  (re-exported for the notebook and train.py)
     assign_tiers,
     contributions,
@@ -64,7 +65,13 @@ QUALITY_GATE = {
 }
 
 
-def build_pipeline(seed=SEED):
+# One switch for the feature selection of D-038: True builds the model on the variables
+# chosen by the consensus of four methods (learned inside every fit); False builds the
+# model on all 37 features, exactly as it was before the selection.
+USE_FEATURE_SELECTION = True
+
+
+def build_pipeline(seed=SEED, select=None):
     """The unfitted final pipeline: one-hot preprocessing + tuned XGBoost.
 
     XGBoost runs on ONE thread (D-034): on Windows the model changes with the number
@@ -72,10 +79,17 @@ def build_pipeline(seed=SEED):
     XGBoost trains yet another model from the same data and seed (0.2379, with 1 or
     4 threads), so the pipeline runs on Windows like `03_final_model`: the model it
     publishes is the one measured in the notebook.
+
+    Args:
+        seed (int): The random seed of XGBoost.
+        select (bool, optional): With or without the feature selection; by default
+            `USE_FEATURE_SELECTION`. The input is always the 37 columns of `FEATURES`.
     """
     model = XGBClassifier(
         **FINAL_PARAMS, tree_method="hist", random_state=seed, n_jobs=1
     )
+    if USE_FEATURE_SELECTION if select is None else select:
+        return Pipeline([("prep", SelectedPreprocessor("onehot")), ("model", model)])
     return make_pipeline("onehot", model)
 
 

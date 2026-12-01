@@ -22,7 +22,7 @@ clinical score** and 343 more than choosing at random.
 | Model repository and card | `https://huggingface.co/davidecorbo/diabetes-readmission-model` · [docs/model_card.md](docs/model_card.md) |
 | How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) · [PDF](docs/demo_guide.pdf) (tabs, worklist CSV format, five-minute demo script) |
 | Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) · [PDF](docs/data_dictionary.pdf) (meaning, values, use in the model) |
-| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-037) |
+| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-038) |
 | Course brief and project plan | [docs/](docs/) |
 
 ## Results
@@ -70,8 +70,8 @@ flowchart LR
 
 | Path | What |
 |---|---|
-| `src/` | Shared code imported by notebooks, `train.py` and the app: `data_prep.py` (loading), `features.py` (cleaning, derived features, split, fingerprints), `preprocessing.py` (pipelines), `models.py` (AFT, CatBoost, Keras wrappers), `evaluation.py` (metrics), `calibration.py` (calibration, capacity cut-offs), `final_model.py` (the final recipe, gate, LACE baseline), `scoring.py` (risk, tiers, reasons for new discharges), `ibcs.py` (IBCS charts) |
-| `notebooks/` | `01_eda_raw`, `02_data_cleaning` (step by step, frozen split), `03_eda_target` (target rates on training rows) |
+| `src/` | Shared code imported by notebooks, `train.py` and the app: `data_prep.py` (loading), `features.py` (cleaning, derived features, split, fingerprints), `preprocessing.py` (pipelines), `models.py` (AFT, CatBoost, Keras wrappers), `evaluation.py` (metrics), `calibration.py` (calibration, capacity cut-offs), `final_model.py` (the final recipe, gate, LACE baseline), `scoring.py` (risk, tiers, reasons for new discharges), `selection.py` (feature selection, D-038), `ibcs.py` (IBCS charts) |
+| `notebooks/` | `01_eda_raw`, `02_data_cleaning` (step by step, frozen split), `03_eda_target` (target rates on training rows), `04_feature_selection` (which features are irrelevant, four methods tested one by one, D-038) |
 | `DC_Models/` | `01_cleaning_variants` (cleaning alternatives tested), `02_model_exploration` (model families), `03_final_model` (final model, single test evaluation, figures), `04_tabpfn_colab` (TabPFN foundation model against XGBoost, run on Colab with an L4 GPU, D-037) |
 | `LA_Models/` | The first modelling stream (Luís); its test evaluation of 2026-10-14 is recorded in D-031. `02_nemotron_finetuning`: a language-model challenger, not deployed (D-036); its weights are in `Llama-Nemotron-4B-readmission/` (Built with Llama) |
 | `train.py`, `check_quality.py`, `scripts/fetch_data.py` | The pipeline run by GitHub Actions |

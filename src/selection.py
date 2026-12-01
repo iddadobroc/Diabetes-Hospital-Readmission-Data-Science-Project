@@ -22,6 +22,7 @@ from itertools import combinations
 
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 
@@ -33,6 +34,7 @@ EFFECT_MIN = 0.02  # filter: |correlation| or Cramer's V with the target
 L1_C = 0.01  # L1 penalty: smaller C, stronger penalty
 KEEP = 20  # variables left by the elimination and kept by the forest
 REDUNDANT = 0.8  # |Spearman| or Cramer's V above which two variables repeat each other
+MIN_VOTES = 3  # variables kept in the model: at least this many votes (D-038)
 METHODS = ["filter", "l1", "rfe", "forest"]
 
 
@@ -258,3 +260,56 @@ def select(table, X, min_votes, numeric=NUMERIC):
             min((a, b), key=lambda f: (table.loc[f, "votes"], table.loc[f, "effect"]))
         )
     return [f for f in kept if f not in dropped]
+
+
+class SelectedPreprocessor(TransformerMixin, BaseEstimator):
+    """The preprocessing of the model, on the variables chosen by the consensus.
+
+    `fit` lets the four methods vote on the fitting rows it receives (and only those),
+    keeps the variables with at least `min_votes` votes, one of each redundant pair, and
+    fits `make_preprocessor` on them. `transform` ignores every other column, so the
+    model keeps accepting the full list of `FEATURES`. It replaces the `prep` step of
+    `src/preprocessing.make_pipeline`, so the choice is learned inside every split, fold
+    and calibration fit, never on rows that are scored (D-014).
+
+    Args:
+        kind (str): "linear", "onehot" or "ordinal", as in `make_preprocessor`.
+        min_votes (int): The votes a variable needs to stay (4 methods vote).
+        numeric, categorical (list[str]): The feature columns by type.
+        keep (int): Survivors of the elimination and forest cut (`KEEP`).
+
+    Attributes:
+        kept_ (list[str]): The variables kept, learned in `fit`.
+        votes_ (pandas.DataFrame): The votes of every variable, learned in `fit`.
+    """
+
+    def __init__(
+        self,
+        kind="onehot",
+        min_votes=MIN_VOTES,
+        numeric=NUMERIC,
+        categorical=CATEGORICAL,
+        keep=KEEP,
+    ):
+        self.kind = kind
+        self.min_votes = min_votes
+        self.numeric = numeric
+        self.categorical = categorical
+        self.keep = keep
+
+    def fit(self, X, y):
+        self.votes_ = vote(X, y, self.numeric, self.categorical, self.keep)
+        self.kept_ = select(self.votes_, X, self.min_votes, self.numeric)
+        numeric = [f for f in self.numeric if f in self.kept_]
+        categorical = [f for f in self.categorical if f in self.kept_]
+        levels = ("gender",) if "gender" in self.kept_ else ()
+        self.prep_ = make_preprocessor(
+            self.kind, numeric=numeric, categorical=categorical, all_levels=levels
+        ).fit(X[self.kept_], y)
+        return self
+
+    def transform(self, X):
+        return self.prep_.transform(X[self.kept_])
+
+    def get_feature_names_out(self, input_features=None):
+        return self.prep_.get_feature_names_out()
