@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-03",
+  "split": {
+    "seed": 2026,
+    "fingerprints": {
+      "train": "c777804ad82c",
+      "validation": "c29157a6a96a",
+      "test": "30cfe90f8af5"
+    }
+  },
+  "family": "XGBoost (tuned)",
+  "feature_selection": true,
+  "model": "XGBoost (tuned) + selection",
+  "best_params": {
+    "model__colsample_bytree": 0.6831809216468459,
+    "model__learning_rate": 0.03920673972242137,
+    "model__max_depth": 4,
+    "model__min_child_weight": 4.464691453311351,
+    "model__n_estimators": 393,
+    "model__reg_lambda": 2.3076168040117313,
+    "model__scale_pos_weight": 1.4180537144799796,
+    "model__subsample": 0.8430179407605753,
+    "prep__min_votes": 3
+  },
+  "family_rule": [
+    {
+      "model": "CatBoost (tuned)",
+      "Folds above XGBoost (tuned) (of 5)": 2,
+      "Mean PR-AUC gain": -0.0009,
+      "Replaces XGBoost": false
+    },
+    {
+      "model": "Logistic regression (baseline)",
+      "Folds above XGBoost (tuned) (of 5)": 0,
+      "Mean PR-AUC gain": -0.0187,
+      "Replaces XGBoost": false
+    },
+    {
+      "model": "Soft-voting ensemble",
+      "Folds above XGBoost (tuned) (of 5)": 3,
+      "Mean PR-AUC gain": 0.0003,
+      "Replaces XGBoost": false
+    },
+    {
+      "model": "XGBoost AFT (tuned)",
+      "Folds above XGBoost (tuned) (of 5)": 1,
+      "Mean PR-AUC gain": -0.0023,
+      "Replaces XGBoost": false
+    }
+  ],
+  "feature_rule": {
+    "bootstrap": [
+      {
+        "metric": "pr_auc",
+        "difference": 0.00485,
+        "low": -0.00236,
+        "high": 0.01369
+      },
+      {
+        "metric": "roc_auc",
+        "difference": 0.00264,
+        "low": -0.00206,
+        "high": 0.00761
+      },
+      {
+        "metric": "recall_top10",
+        "difference": 0.01178,
+        "low": -0.00177,
+        "high": 0.02157
+      }
+    ],
+    "seed_mean_difference": 0.00477,
+    "seed_pr_auc": {
+      "XGBoost (tuned)": 0.23712,
+      "XGBoost (tuned) + selection": 0.24189
+    }
+  },
+  "selection_kept": {
+    "min_votes": 3,
+    "n": 18,
+    "kept": [
+      "age_band_order",
+      "time_in_hospital",
+      "num_lab_procedures",
+      "num_medications",
+      "number_diagnoses",
+      "number_emergency",
+      "number_inpatient",
+      "n_visits_last_year",
+      "payer_code",
+      "medical_specialty",
+      "discharge_disposition_desc",
+      "admission_source_desc",
+      "diag_1_group",
+      "diag_2_group",
+      "diag_3_group",
+      "diabetesMed",
+      "metformin",
+      "insulin"
+    ]
+  }
+}
