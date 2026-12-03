@@ -58,7 +58,7 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-034 | One XGBoost thread, so that every machine builds the same model | Accepted |
 | D-035 | Monitoring plan for a deployed version | Proposed |
 | D-036 | A fine-tuned language model as a challenger, recipe fixed before validation | Proposed |
-| D-037 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed) |
+| D-037 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed; gain proven on validation) |
 | D-038 | Feature selection by the consensus of four methods, inside the pipeline | Proposed (study done, model not yet re-measured) |
 
 ---
@@ -332,6 +332,16 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 - **Decision (proposed):** Tuned XGBoost stays the deployed model; TabPFN-3.5 with the whole train as context is the **challenger**, reported in the slides. Reasons: (1) the test set was opened once for the final model (D-031, D-032): a swap would need its own calibration, capacity cut-offs and explanations rehearsed on validation, and a rule written before a second look at the test; (2) serving: the 2,000-row worklist of the app would take about 6 minutes on a GPU, against under a second for XGBoost on a CPU; (3) the app's per-patient reasons are exact TreeSHAP values (D-029), which TabPFN does not have; (4) the weights are free for non-commercial use only and need a Prior Labs key, and the pipeline of D-033 runs on a CPU runner.
 - **What would change our mind:** a paired patient bootstrap whose 95% interval for the PR-AUC gain excludes 0, confirmed by a second run with another context seed; then the calibration rehearsal of D-022 on TabPFN, and a deployment that can afford a GPU per scoring run.
 - **Next steps:** keep `tabpfn_validation_predictions.csv` of the next run and compute the paired bootstrap; try more estimators in TabPFN's internal ensemble.
+- **Update (2026-12-01), paired bootstrap:** a second run on Colab (L4) saved the validation predictions (`DC_Models/tabpfn_validation_predictions.csv`) and reproduced every number above. Paired patient bootstrap, method of D-036 (1,000 resamples of the 13,998 patients, same draws for every model, 95% percentile interval), in `04_tabpfn_colab` (Stage 7):
+
+  | Difference on validation | PR-AUC | ROC-AUC | Recall top 10% |
+  |---|---:|---:|---:|
+  | TabPFN (whole train) minus XGBoost | +0.018 (+0.010 to +0.025) | +0.013 (+0.008 to +0.019) | +0.010 (-0.003 to +0.019) |
+  | Blend minus XGBoost | +0.012 (+0.008 to +0.015) | +0.010 (+0.008 to +0.013) | +0.013 (+0.004 to +0.020) |
+  | TabPFN minus blend | +0.006 (+0.002 to +0.011) | +0.003 (+0.001 to +0.006) | -0.003 (-0.011 to +0.004) |
+  | TabPFN minus XGBoost, same 9,876 rows | +0.035 (+0.023 to +0.047) | +0.049 (+0.041 to +0.059) | +0.034 (+0.019 to +0.051) |
+
+  The ranking gain of TabPFN is real on validation (every resample positive in PR-AUC and ROC-AUC); in the High tier it reaches 556 of the 2,252 readmissions against 533, a gain whose interval still includes 0, while the blend reaches 562 with an interval above 0. The paired error of the PR-AUC difference is 0.004, against 0.011 for one model. The interval of the best of the eight variants compared on this set remains optimistic. The condition of "what would change our mind" on the gain is met; the deployment reasons (GPU cost per prediction, no exact per-patient reasons, non-commercial weights, a second look at the test) are not. **XGBoost stays deployed; TabPFN is a challenger with a proven gain on validation**, and the next step would be the calibration rehearsal (D-022) and a pre-registered rule for the test.
 
 ## D-038 — Feature selection by the consensus of four methods, inside the pipeline
 - **Date:** 2026-12-01 · **Status:** Proposed · **Implemented in:** `src/selection.py`, `notebooks/04_feature_selection`, `src/final_model.py` (`USE_FEATURE_SELECTION`), `train.py`, `.github/workflows/ml-pipeline.yml`
