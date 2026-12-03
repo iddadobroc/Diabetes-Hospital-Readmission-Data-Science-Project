@@ -684,6 +684,10 @@ class TestSelection(unittest.TestCase):
         pd.testing.assert_frame_equal(first, self.votes())
         pd.testing.assert_frame_equal(second, first)
 
+    @unittest.skipUnless(
+        importlib.util.find_spec("interpret") and importlib.util.find_spec("lightgbm"),
+        "interpret or lightgbm not installed (pipeline CI)",
+    )
     def test_search_builds_both_arms_of_every_family(self):
         """Same families with and without the selection; the selection searches min_votes."""
         import search

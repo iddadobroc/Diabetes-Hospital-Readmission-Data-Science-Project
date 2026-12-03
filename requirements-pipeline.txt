@@ -1,7 +1,8 @@
 # Pinned dependencies of the GitHub pipeline (train.py, tests, check_quality.py).
 # The same versions as the .venv that produced every number of the decision log,
-# so the model rebuilt in CI is the one measured in DC_Models/03_final_model.
-# requirements.txt (unpinned) is the full development environment (notebooks, Keras...).
+# so the model rebuilt in CI is the one measured in DC_Models/07_final_model_v2.
+# requirements.txt (unpinned) is the full development environment (notebooks, Keras,
+# the model families of src/search.py...): the tests that need it are skipped here.
 pandas==2.3.3
 numpy==2.3.5
 scipy==1.16.3
