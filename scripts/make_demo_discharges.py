@@ -6,7 +6,7 @@ columns below from a **different** randomly chosen encounter, so that no row is 
 encounter, while the columns that belong together stay consistent (e.g. the drugs with
 `change` and `diabetesMed`, so `change == "Ch"` implies `diabetesMed == "Yes"`).
 
-Only encounters of the **training** patients are used (frozen split, D-010), and the
+Only encounters of the **training** patients are used (frozen split, D-039), and the
 outcome is never read: the files have no `readmitted` column, so the app reports the
 expected readmissions (sum of the calibrated risks), not observed ones.
 
@@ -32,14 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from data_prep import add_mapping_descriptions, load_mappings, load_raw  # noqa: E402
-from features import (  # noqa: E402
-    MEDICATIONS,
-    SPLIT_FINGERPRINTS,
-    SPLIT_SEED,
-    clean,
-    fingerprint,
-    split_by_patient,
-)
+from features import MEDICATIONS, clean  # noqa: E402
+from final_model import split  # noqa: E402
 
 OUT = ROOT / "space" / "examples"
 SEED = 2026
@@ -93,15 +87,8 @@ def synthetic(pool, n, rng, prefix):
 def main():
     """Write the three example files of space/examples/."""
     raw = load_raw()
-    train, val, test = split_by_patient(
-        clean(add_mapping_descriptions(raw, load_mappings())), seed=SPLIT_SEED
-    )
-    found = {
-        "train": fingerprint(train),
-        "validation": fingerprint(val),
-        "test": fingerprint(test),
-    }
-    assert found == SPLIT_FINGERPRINTS, f"the split changed: {found}"
+    # The split of the deployed model (D-039), fingerprints checked by `split`
+    train, _, _ = split(clean(add_mapping_descriptions(raw, load_mappings())))
     # Raw UCI values of the training encounters (death and hospice already removed)
     pool = raw[raw["encounter_id"].isin(train["encounter_id"])].reset_index(drop=True)
 

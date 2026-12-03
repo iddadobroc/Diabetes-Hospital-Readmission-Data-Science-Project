@@ -105,9 +105,10 @@ CAPACITY = {"High": 0.10, "Medium": 0.30}
 
 # Calibration option used for the deployed model (D-022): "A" (holdout) or "B" (out
 # of fold). Set from the rehearsal on validation, BEFORE the test set is opened (D-032).
-# v1: B (validation Brier 0.0963 against 0.0968). v2 (D-039): to be declared from the
-# rehearsal of `07_final_model_v2`; until then the test set stays closed.
-PRIMARY = None
+# v1: B (validation Brier 0.0963 against 0.0968). v2 (D-039), rehearsal of
+# `07_final_model_v2` (Stage 4): B again, validation Brier 0.0955 against 0.0957 for A
+# (A - B = +0.00023: lower, and under 0.001 so B by the tie rule too), slope 1.07.
+PRIMARY = "B"
 
 # Quality gate (D-032), written before the test set is opened: the published model
 # must meet every line on the test patients, or the pipeline stops.
