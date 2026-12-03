@@ -31,7 +31,7 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-007 | Drop rare medications | Accepted |
 | D-008 | Explicit "Unknown" / "Missing" levels for missing categorical values | Accepted |
 | D-009 | Group `medical_specialty` into top-N levels inside the model pipeline | Accepted |
-| D-010 | Train/test split strategy | Accepted (option A) |
+| D-010 | Train/test split strategy | Accepted (option A); the 60/20/20 cut superseded by D-039 (70/15/15) for the deployed model |
 | D-011 | Binary target definition | Accepted |
 | D-012 | Identifiers are never used as features | Accepted |
 | D-013 | Cleaning and split as shared, tested code in `src/` | Accepted |
@@ -53,14 +53,14 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-029 | Explainability, robustness and data limits | Open |
 | D-030 | Audit against scikit-learn's "Common pitfalls and recommended practices" | Accepted |
 | D-031 | The shared test set was scored once by the LA stream (2026-10-14) | Accepted |
-| D-032 | Final recipe, calibration rule and quality gate, fixed before the test is opened | Accepted |
+| D-032 | Final recipe, calibration rule and quality gate, fixed before the test is opened | Accepted; the v1 recipe superseded by D-039 (the rules are kept) |
 | D-033 | Deployment: GitHub Actions, Hugging Face model repository and Gradio Space | Accepted |
 | D-034 | One XGBoost thread, so that every machine builds the same model | Accepted |
 | D-035 | Monitoring plan for a deployed version | Proposed |
 | D-036 | A fine-tuned language model as a challenger, recipe fixed before validation | Proposed |
 | D-037 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed; gain proven on validation) |
-| D-038 | Feature selection by the consensus of four methods, inside the pipeline | Proposed (study done, model not yet re-measured) |
-| D-039 | A new 70/15/15 split and a blind re-run of the model selection, with and without the feature selection | Proposed (protocol fixed before any result) |
+| D-038 | Feature selection by the consensus of four methods, inside the pipeline | Accepted (through D-039: not inferior on validation, 19 of 37 variables) |
+| D-039 | A new 70/15/15 split and a blind re-run of the model selection, with and without the feature selection | Accepted (test PR-AUC 0.253, gate passed) |
 
 ---
 
@@ -155,6 +155,7 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 - **Update (2026-10-19), implementation:** `split_by_patient()` (`src/features.py`): two `GroupShuffleSplit` cuts on `patient_nbr`, 60/20/20 train/validation/test of the patients, `random_state=42`; 59,814 / 19,727 / 19,802 encounters, `<30` rate 0.114 / 0.114 / 0.112. Both modelling streams (`LA_Models/`, `DC_Models/`) use the same split, so their final test scores are measured on the same patients.
 - **Update (2026-11-26), impact:** the "Impact" line above was never filled. Option A removes no encounter: 99,343 encounters of 69,990 patients in train / validation / test = 59,814 / 19,727 / 19,802 encounters. The fingerprints of the three sets (`fingerprint()` and `SPLIT_FINGERPRINTS` in `src/features.py`, moved there from `02_data_cleaning`) are train `1e2fece0c48e`, validation `920e3a74bf6e`, test `fe3f135ba61d`. The test `<30` rate (0.112) was printed here and in the README before the test was meant to be opened: a share of the outcome, not used for any choice.
 - **Update (2026-11-26), status Accepted:** agreed by the team (Davide Corbo, Luís Alcaide) as implemented in `clean()` and `src/preprocessing.py`; the evidence is above, and the final model (D-032) is built on it.
+- **Update (2026-12-03):** option A (all encounters, grouped on the patient) stays. The 60/20/20 cut is superseded for the deployed model by the stratified 70/15/15 cut of D-039 (`split_stratified_by_patient`, seed 2026); `split_by_patient` and its fingerprints remain for the notebooks that document the v1 model.
 
 ## D-011 — Binary target definition
 - **Date:** 2026-10-05 · **Status:** Accepted
@@ -386,6 +387,15 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
   - Drivers (TreeSHAP, 5 grouped folds of train): `number_inpatient` and the discharge destination lead in every fold; 9 of the 12 largest are the same in every fold; rank correlation between folds at least 0.81 (lower than v1's 0.96, because `age_band_order` is dropped by the vote in 2 of the 5 folds).
   - Fairness on validation: High-tier recall 0.23 (Caucasian) and 0.30 (African American); by age from 0.19 (80+) to 0.33 (50-59); 0.26 women, 0.23 men; mean risk within 0.5 pp of the observed rate for every group of at least 2,000 encounters.
   - `PRIMARY = "B"` declared in `src/final_model.py`; the commit that declares it is the last one before the test is opened.
+- **Evidence (2026-12-03), step 7, the test set, opened once** (`07_final_model_v2`, Stage 7, run on commit `9361787`; numbers in `reports/final_test_metrics.json` and in the v2 experiment log). Model: option B fitted on train + validation (84,441 encounters); the vote kept 19 of 37 variables on these rows (`num_procedures` joins the 18 of the training rows). 14,902 test encounters of 10,484 patients, 1,698 readmissions (11.4%).
+  - Ranking (raw score): PR-AUC **0.253** (95% patient bootstrap 0.229..0.281), ROC-AUC 0.687 (0.672..0.701), precision / recall in the top 10% 0.296 / 0.260 (0.240..0.281). Baselines on the same patients: logistic regression 0.227 / 0.676, LACE 0.145 / 0.580, random 0.114. Paired against LACE: +0.107 PR-AUC (+0.089..+0.128).
+  - With capacity for 10% of the discharges (1,491 calls): **442 readmissions reached**, against 411 (logistic regression), 281 (LACE) and 170 expected at random: +161 over LACE.
+  - Calibration: mean risk 11.47% against 11.39% observed (+0.07 pp), slope 1.06, Brier 0.095. Tiers (cut-offs from the out-of-fold reference): High 10.6% of encounters, observed rate 29.0% (mean risk 28.0%), 26.9% of the readmissions; High + Medium 30.0%, 53.4% of the readmissions.
+  - **Quality gate: passed on all four lines** (PR-AUC 0.253 ≥ 0.20; +0.107 over LACE ≥ 0.01; High-tier recall 0.269 ≥ 0.20; calibration gap 0.07 pp ≤ 1 pp).
+  - For information only (decided before, nothing chosen after): XGBoost on all 37 features, same rows, PR-AUC 0.249; paired difference of the final model +0.004 (−0.002..+0.009), ROC-AUC +0.001 (−0.003..+0.005), recall in the top 10% +0.007 (−0.005..+0.018). The test agrees with validation: the selection costs nothing and uses half the variables.
+  - Fairness on test: High-tier recall 0.27 (Caucasian), 0.29 (African American); by age from 0.18 (80+) to 0.41 (under 50); 0.25 women, 0.29 men; mean risk within 0.7 pp of the observed rate for every group of at least 2,000 encounters. The 80+ group is reached least, as in v1.
+  - The v1 numbers (test PR-AUC 0.238, D-032) were measured on other patients and other rows, so the two are not a like-for-like comparison; the honest summary of v2 is "about 0.25, interval 0.23 to 0.28".
+- **Update (2026-12-03), status Accepted:** the recipe passed the gate on a test set opened once; it replaces the v1 model of D-032 in `train.py` and the pipeline of D-033. D-038 is accepted through this entry.
 
 ## Research directions
 
