@@ -61,6 +61,7 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 | D-037 | TabPFN, a tabular foundation model, as challenger of the deployed XGBoost | Proposed (XGBoost stays deployed; gain proven on validation) |
 | D-038 | Feature selection by the consensus of four methods, inside the pipeline | Accepted (through D-039: not inferior on validation, 19 of 37 variables) |
 | D-039 | A new 70/15/15 split and a blind re-run of the model selection, with and without the feature selection | Accepted (test PR-AUC 0.253, gate passed) |
+| D-040 | Comparison with the study that published the dataset (Strack et al. 2014) | Accepted (information only; HbA1c dry run: +0.0004 PR-AUC, within noise) |
 
 ---
 
@@ -406,6 +407,40 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
 
   Means: v1 PR-AUC 0.2283 ± 0.0080, v2 0.2295 ± 0.0083. **The two recipes are equivalent**: the +12 of the test set was mostly the luck of that sample. This confirms the reading of step 5 (not inferior, not shown better): what v2 gains is a model on 19 variables instead of 37 with the same ranking. No decision changes.
 - **Update (2026-12-03), status Accepted:** the recipe passed the gate on a test set opened once; it replaces the v1 model of D-032 in `train.py` and the pipeline of D-033. D-038 is accepted through this entry.
+
+## D-040 — Comparison with the study that published the dataset (Strack et al. 2014)
+- **Date:** 2026-12-03 · **Status:** Accepted (information only: no recipe, split or test result changes) · **Reference:** `docs/BioMed Research International - 2014 - Strack - Impact of HbA1c Measurement on Hospital Readmission Rates  Analysis of 70.pdf`
+- **Question:** the authors of the dataset made several choices that differ from ours (they removed `payer_code`, kept one encounter per patient, built their study around HbA1c, which our feature selection leaves out). Are our choices still right, and are their results better or worse than ours?
+- **What the study does:** an *explanatory* question, "is measuring HbA1c associated with fewer readmissions, after adjusting for the other variables?". Population: the first encounter of each patient, with death and hospice discharges removed: 69,984 encounters, 9.2% readmitted in under 30 days. Method: one multivariable logistic regression, built in four steps (core model, + HbA1c, + pairwise interactions), judged by p-values at 0.01, in R. HbA1c is one variable of 4 levels that combines the test with the change of medication (not measured; normal; above 8% with a change; above 8% without one).
+- **Its results:** HbA1c was measured in 18.4% of the encounters; measured patients were readmitted less often (8.7% against 9.4%, P = 0.007); in the final model the association depends on the primary diagnosis (HbA1c × diagnosis interaction): it holds for a primary diagnosis of diabetes, not for circulatory diseases (3-degree-of-freedom test P < 0.001). **The study reports no PR-AUC, ROC-AUC, accuracy or any score on held-out patients**: it has no train/test split, because it does not predict.
+- **Its results cannot be scored against ours.** Even with a score, the populations differ (9.2% first-encounter rate against our 11.4% on all encounters), and PR-AUC depends on the base rate. Accuracy would be meaningless on both (flagging nobody gives 90.8% on theirs, 88.6% on our test set). The closest like-for-like point is the method: on our test set, a logistic regression scores PR-AUC 0.227 and ROC-AUC 0.676; our XGBoost scores 0.253 and 0.687 (D-039).
+- **Choices compared:**
+
+  | Topic | Strack et al. 2014 | This project | Why ours differs |
+  |---|---|---|---|
+  | Question | Association of HbA1c testing with readmission | Ranking of discharges for follow-up at a capacity | Explanatory study against a prediction tool (course brief) |
+  | Encounters | First per patient (69,984) | All encounters (99,343), split by patient (D-010, D-039) | Independence is needed for p-values; for prediction, grouped splits remove the leakage and keep 42% more rows (first encounters only cost 0.011 PR-AUC, D-010) |
+  | Death and hospice | Removed | Removed (D-004, D-005) | Same choice |
+  | `weight` | Removed (97% missing) | Removed (D-006) | Same choice |
+  | `payer_code` | Removed: many missing values, judged not relevant | Kept, missing = "Unknown" (D-008) | Gets 4 of 4 votes in the feature selection (D-039); the missing value itself carries information (training rows: 11.7% readmitted when unknown, 11.2% when recorded) |
+  | `medical_specialty` | Kept, missing = "missing" | Kept, missing = "Unknown", rare levels grouped in the pipeline (D-008, D-009) | Same idea |
+  | Imputation | None | None: no KNN, MICE or model-based imputation; the 8 count columns have no missing values | An invented specialty or payer would erase the information that it was not recorded |
+  | Age | 3 bands (under 30, 30-60, over 60) | The 10 bands as an order, 0 to 9 | Boosting finds its own cut points |
+  | Diagnoses | 9 ICD-9 groups for the primary diagnosis | The same groups for all three diagnoses (`diag_*_group`) | Same grouping |
+  | Variable choice | Clinical experts, then p-values | Vote of four methods inside every fit (D-038) | Chosen on held-out ranking, not on significance |
+
+  The study's text and its Table 1 disagree on two numbers (`payer_code` 40% or 52% missing; `medical_specialty` 47% or 53%) and on the number of hospitals (130 or 54); our counts on the raw file are 39.6% and 49.1% (D-001), in line with its text.
+- **Why HbA1c is not in the model.** In the vote of D-039 `A1Cresult` gets 2 of 4 votes on the training rows: effect size 0.0173 against the 0.02 threshold (in the v1 vote of D-038 it was 0.0243, with 3 votes), L1 weight 0.053 (yes), kept by the recursive elimination (yes), forest importance 0.008, outside the 20 most important (no); it is kept with 3 or more votes in 1 of the 5 grouped folds. The study's finding is reproduced on our training rows: with a primary diagnosis of diabetes, 15.3% of the untested and 9.9% of the tested encounters are readmitted; for respiratory diseases 10.6% and 7.4%; for circulatory diseases 11.6% and 11.3%. The association is real, but it concerns mostly the patients admitted for diabetes (8.9% of the training encounters; HbA1c measured in 17.0%), so it adds little to the ranking of all discharges: a variable can be significant in a model of 70,000 rows and still not change the order of the patients.
+- **Evidence (2026-12-03), dry run on validation, test closed** (information only, script not committed): the frozen v2 recipe, the same recipe with `A1Cresult` always kept after the vote, and the same with Strack's interaction added as one categorical column (HbA1c tested yes/no × `diag_1_group`), each fitted on the 69,537 training rows with the seeds of `07_final_model_v2` (42, 0, 1, 2, 3) and scored on the 14,904 validation rows:
+
+  | Variant | Variables | Validation PR-AUC (5 seeds) | ROC-AUC | Recall top 10% |
+  |---|---:|---:|---:|---:|
+  | v2 recipe (as deployed) | 18 | 0.2412 ± 0.0008 | 0.6806 | 0.2502 |
+  | + `A1Cresult` | 19 | 0.2415 ± 0.0008 | 0.6809 | 0.2530 |
+  | + `A1Cresult` + HbA1c × primary diagnosis | 20 | 0.2403 ± 0.0011 | 0.6810 | 0.2524 |
+
+  The first row reproduces step 6 of D-039 exactly. Adding HbA1c: +0.0004 mean PR-AUC (3 seeds up, 1 down, 1 equal), within the seed noise (± 0.0008); paired patient bootstrap of the seed-42 predictions 0.0000 (−0.0021 to +0.0021). Adding the interaction: −0.0009 (4 of 5 seeds down; bootstrap −0.0017, −0.0044 to +0.0010). **The vote was right to leave HbA1c out**, in line with the test (all 37 features, HbA1c included: PR-AUC 0.249; 19 features: 0.253). The recipe does not change: the test set has been opened, and nothing is chosen after it.
+- **What we take from the study:** the dataset's definitions (D-001, D-011), the removal of death and hospice discharges, the diagnosis groups, and a reminder that our drivers (TreeSHAP) are associations, as its coefficients are. Its HbA1c × diagnosis interaction stays a research direction (D-024 (d)), now with a negative first result.
 
 ## Research directions
 
