@@ -67,8 +67,10 @@ QUALITY_GATE = {
 
 # One switch for the feature selection of D-038: True builds the model on the variables
 # chosen by the consensus of four methods (learned inside every fit); False builds the
-# model on all 37 features, exactly as it was before the selection.
-USE_FEATURE_SELECTION = True
+# model on all 37 features, exactly as it was before the selection. Off until the
+# re-measurement of D-039 (new 70/15/15 split) decides: the published model and its
+# test numbers are the ones of D-032.
+USE_FEATURE_SELECTION = False
 
 
 def build_pipeline(seed=SEED, select=None):

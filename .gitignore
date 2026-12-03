@@ -18,6 +18,7 @@ reports/*.html
 
 # Course material (slides, labs, datasets, tokens): local reference only, never published
 Enterprise Data Science Bootcamp(slides and labs from the professor classes)/
+Useful ML Slides & Labs/
 
 # Editor settings
 .vscode/
