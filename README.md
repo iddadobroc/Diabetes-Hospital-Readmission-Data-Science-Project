@@ -12,9 +12,9 @@ NOVA IMS, Enterprise Data Science Bootcamp 2026, group project **EDSB26_G19**.
 **Decision.** At discharge, the Director of Care Quality of a hospital network must decide
 which diabetic patients get extra follow-up, with capacity for only some of them.
 **Answer of the project.** A calibrated model ranks the discharges by their risk of an
-inpatient readmission within 30 days: following up the riskiest 10% reaches **565 of
-2,216 readmissions** on test patients the model never saw, **229 more than the LACE
-clinical score** and 343 more than choosing at random.
+inpatient readmission within 30 days: following up the riskiest 10% reaches **442 of
+1,698 readmissions** on test patients the model never saw, **161 more than the LACE
+clinical score** and 272 more than choosing at random.
 
 | | Link |
 |---|---|
@@ -22,26 +22,29 @@ clinical score** and 343 more than choosing at random.
 | Model repository and card | `https://huggingface.co/davidecorbo/diabetes-readmission-model` · [docs/model_card.md](docs/model_card.md) |
 | How to use the demo | [docs/demo_guide.md](docs/demo_guide.md) · [PDF](docs/demo_guide.pdf) (tabs, worklist CSV format, five-minute demo script) |
 | Every column of the data | [docs/data_dictionary.md](docs/data_dictionary.md) · [PDF](docs/data_dictionary.pdf) (meaning, values, use in the model) |
-| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-038) |
+| Every methodological decision | [docs/decision_log.md](docs/decision_log.md) (D-001 to D-039) |
 | Course brief and project plan | [docs/](docs/) |
 
 ## Results
 
-Measured **once** on the test patients (19,802 discharges of 13,998 patients, 20% of the
-patients, held out from every fit and choice; decision log D-032):
+Measured **once** on the test patients (14,902 discharges of 10,484 patients, 15% of the
+patients, held out from every fit and choice; decision log D-039):
 
 | Ranking method | PR-AUC | ROC-AUC | Readmissions reached with 10% capacity |
 |---|---:|---:|---:|
-| **XGBoost, calibrated (final)** | **0.238** | **0.674** | **565** |
-| Logistic regression | 0.218 | 0.667 | 523 |
-| LACE index (clinical score) | 0.140 | 0.571 | 336 |
-| Random order | 0.112 | 0.500 | 222 |
+| **XGBoost, calibrated (final)** | **0.253** | **0.687** | **442** |
+| Logistic regression | 0.227 | 0.676 | 411 |
+| LACE index (clinical score) | 0.145 | 0.580 | 281 |
+| Random order | 0.114 | 0.500 | 170 |
 
-- **Calibrated:** mean estimated risk 11.5% against 11.2% observed; every risk decile within 1.8 pp.
-- **Tiers by capacity:** High = riskiest 10% of discharges (28.8% of them are readmitted, 25% of all readmissions); High + Medium = 30% of discharges, 52% of readmissions.
+- **Uncertainty:** PR-AUC 0.253, 95% interval by patient 0.229 to 0.281; +0.107 over LACE (0.089 to 0.128).
+- **Calibrated:** mean estimated risk 11.5% against 11.4% observed; every risk decile within 1.6 pp.
+- **Tiers by capacity:** High = riskiest 10% of discharges (29.0% of them are readmitted, 27% of all readmissions); High + Medium = 30% of discharges, 53% of readmissions.
+- **19 of 37 features:** a vote of four feature-selection methods, run again inside every fit, keeps 19 features (D-038); the same recipe on all 37 features scores 0.249 on the same test patients.
 - **Quality gate** fixed before the test was opened: passed on all four lines.
-- **Fairness:** calibration holds in every race, age and gender group with 500+ test discharges; the High tier reaches 21% (80 and over) to 34% (under 50) of each group's readmissions.
-- **Limits:** the model ranks risk, it does not prove that follow-up prevents readmissions; 1999-2008 US data; readmissions outside the network are recorded as "no". See the [model card](docs/model_card.md).
+- **Fairness:** calibration holds within 0.7 pp in every race, age and gender group with 500+ test discharges; the High tier reaches 18% (80 and over) to 41% (under 50) of each group's readmissions.
+- **Earlier model (v1, D-032):** test PR-AUC 0.238 on a 60/20/20 split whose test set had been opened twice; the whole model selection was therefore run again, blind, on a new 70/15/15 split (D-039). The two test sets hold different patients, so the numbers are not a like-for-like comparison.
+- **Limits:** the model ranks risk, it does not prove that follow-up prevents readmissions; 1999-2008 US data; readmissions outside the network are recorded as "no"; the team's choices were informed by the v1 results, so the test is not perfectly blind. See the [model card](docs/model_card.md).
 
 The figures of the report and of the app are in [reports/figures/](reports/figures/), in the IBCS notation.
 
@@ -50,9 +53,9 @@ The figures of the report and of the app are in [reports/figures/](reports/figur
 ```mermaid
 flowchart LR
     A[UCI data<br/>fetched + SHA-256] --> B[clean, prepare_features<br/>src/features.py]
-    B --> C[patient-grouped split<br/>60/20/20, fingerprints]
-    C --> D[model selection<br/>DC_Models/02]
-    D --> E[final recipe, calibration,<br/>gate, one test<br/>DC_Models/03]
+    B --> C[patient-grouped, stratified split<br/>70/15/15, fingerprints]
+    C --> D[feature + model selection<br/>DC_Models/05, 06]
+    D --> E[final recipe, calibration,<br/>gate, one test<br/>DC_Models/07]
     E --> F[train.py + tests +<br/>check_quality.py<br/>GitHub Actions]
     F -->|tag v*| G[GitHub release]
     F -->|tag v*| H[HF model repo<br/>same tag]
@@ -60,19 +63,20 @@ flowchart LR
 ```
 
 1. **Data audit and cleaning** (`notebooks/`, `src/data_prep.py`, `src/features.py`): `?` is missing, `None` in the lab tests is "not measured" (D-001); death and hospice discharges removed because their outcome cannot be observed (D-004, D-005); diagnoses grouped as in Strack et al. (2014); every rule is a row-by-row function tested in `tests/`.
-2. **No leakage by patient**: 71,518 patients have 101,766 encounters, so every split and cross-validation is grouped on `patient_nbr` (D-010, D-017); everything learned from data sits inside a scikit-learn `Pipeline` (D-014).
-3. **Model selection** (`DC_Models/02_model_exploration`): linear models, EBM, random forests, four boosting libraries, a survival model (XGBoost AFT), a Keras network and an ensemble, tuned on grouped CV of the training rows and compared on validation (D-015, D-019).
-4. **Final model** (`DC_Models/03_final_model`): tuned XGBoost, isotonic calibration (option chosen on validation before the test), tiers by capacity, baselines, TreeSHAP explanations, fairness audit, then the test set once (D-032).
-5. **Challenger** (`DC_Models/04_tabpfn_colab`, Google Colab, L4 GPU): TabPFN-3.5 with the whole train as context ranks validation better than XGBoost (PR-AUC 0.244 against 0.226; paired patient bootstrap +0.010 to +0.025); XGBoost stays deployed (serving cost, explanations, licence, single test, D-037).
-6. **Pipeline** (`.github/workflows/ml-pipeline.yml`, course W9-W10): data tests, `train.py`, model tests, quality gate on every push; a `v*` tag publishes the release, the Hugging Face model and the Space.
+2. **No leakage by patient**: 71,518 patients have 101,766 encounters, so every split and cross-validation is grouped on `patient_nbr` (D-010, D-017); everything learned from data sits inside a scikit-learn `Pipeline` (D-014). The split is 70/15/15 of the patients, stratified on the target (`split_stratified_by_patient`, seed 2026, D-039).
+3. **Model selection** (`DC_Models/06_model_exploration_v2`): linear models, EBM, random forests, four boosting libraries, a survival model (XGBoost AFT), a Keras network and an ensemble, tuned on grouped CV of the training rows and compared on validation (D-015, D-019). Run first on the 60/20/20 split of v1 (`02_model_exploration`), then again, blind, on the new split (D-039): tuned XGBoost stays, as no other model beats it in at least 4 of 5 folds and by at least 0.005 mean PR-AUC.
+4. **Feature selection** (`notebooks/04_feature_selection`, `DC_Models/05_feature_selection_v2`): four methods (filter, L1, recursive elimination, random forest) vote on each feature; the model keeps the features with at least 3 votes, voted again inside every fit (D-038). Adopted because it is not worse on validation (PR-AUC +0.005, paired 95% interval -0.002 to +0.014): the deployed model uses 19 of the 37 features.
+5. **Final model** (`DC_Models/07_final_model_v2`): tuned XGBoost with the feature selection, isotonic calibration (option chosen on validation before the test), tiers by capacity, baselines, TreeSHAP explanations, fairness audit, then the test set once (D-039). The v1 model is documented in `DC_Models/03_final_model` (D-032).
+6. **Challenger** (`DC_Models/04_tabpfn_colab`, Google Colab, L4 GPU): on the validation set of v1, TabPFN-3.5 with the whole train as context ranks better than XGBoost (PR-AUC 0.244 against 0.226; paired patient bootstrap +0.010 to +0.025); XGBoost stays deployed (serving cost, explanations, licence, single test, D-037).
+7. **Pipeline** (`.github/workflows/ml-pipeline.yml`, course W9-W10): data tests, `train.py`, model tests, quality gate on every push; a `v*` tag publishes the release, the Hugging Face model and the Space.
 
 ## Repository
 
 | Path | What |
 |---|---|
-| `src/` | Shared code imported by notebooks, `train.py` and the app: `data_prep.py` (loading), `features.py` (cleaning, derived features, split, fingerprints), `preprocessing.py` (pipelines), `models.py` (AFT, CatBoost, Keras wrappers), `evaluation.py` (metrics), `calibration.py` (calibration, capacity cut-offs), `final_model.py` (the final recipe, gate, LACE baseline), `scoring.py` (risk, tiers, reasons for new discharges), `selection.py` (feature selection, D-038), `ibcs.py` (IBCS charts) |
-| `notebooks/` | `01_eda_raw`, `02_data_cleaning` (step by step, frozen split), `03_eda_target` (target rates on training rows), `04_feature_selection` (which features are irrelevant, four methods tested one by one, D-038) |
-| `DC_Models/` | `01_cleaning_variants` (cleaning alternatives tested), `02_model_exploration` (model families), `03_final_model` (final model, single test evaluation, figures), `04_tabpfn_colab` (TabPFN foundation model against XGBoost, run on Colab with an L4 GPU, D-037) |
+| `src/` | Shared code imported by notebooks, `train.py` and the app: `data_prep.py` (loading), `features.py` (cleaning, derived features, split, fingerprints), `preprocessing.py` (pipelines), `models.py` (AFT, CatBoost, Keras wrappers), `evaluation.py` (metrics), `calibration.py` (calibration, capacity cut-offs), `final_model.py` (the final recipe, gate, LACE baseline), `scoring.py` (risk, tiers, reasons for new discharges), `selection.py` (feature selection, D-038), `search.py` (the model families and their search spaces, shared by the model exploration notebooks, D-039), `ibcs.py` (IBCS charts) |
+| `notebooks/` | `01_eda_raw`, `02_data_cleaning` (step by step, frozen split), `03_eda_target` (target rates on training rows), `04_feature_selection` (which features are irrelevant, four methods tested one by one, D-038); these use the 60/20/20 split of v1 |
+| `DC_Models/` | `01_cleaning_variants` (cleaning alternatives tested), `02_model_exploration` (model families, v1 split), `03_final_model` (the v1 final model and its test evaluation, D-032), `04_tabpfn_colab` (TabPFN foundation model against XGBoost, run on Colab with an L4 GPU, D-037), and the re-run of D-039 on the 70/15/15 split: `05_feature_selection_v2` (the feature vote on the training rows), `06_model_exploration_v2` (model families with and without the feature selection), `07_final_model_v2` (the deployed model: calibration, single test evaluation, figures) |
 | `LA_Models/` | The first modelling stream (Luís); its test evaluation of 2026-10-14 is recorded in D-031. `02_nemotron_finetuning`: a language-model challenger, not deployed (D-036); its weights are in `Llama-Nemotron-4B-readmission/` (Built with Llama) |
 | `train.py`, `check_quality.py`, `scripts/fetch_data.py` | The pipeline run by GitHub Actions |
 | `scripts/make_demo_discharges.py` | Writes the synthetic discharge files of the worklist demo (`space/examples/`) |
@@ -95,7 +99,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt       # everything: notebooks, all model families
 python scripts/fetch_data.py          # data/diabetic_data.csv and IDS_mapping.csv, checked by SHA-256
-python -m unittest                    # 38 tests (the data and model tests run when the files exist)
+python -m unittest                    # 56 tests (the data and model tests run when the files exist)
 ```
 
 `requirements.txt` is the full development environment; `requirements-pipeline.txt`
@@ -106,21 +110,23 @@ pins the few libraries of the pipeline to the versions that produced every numbe
 | Step | Command | Time |
 |---|---|---|
 | Cleaning, step by step | open `notebooks/02_data_cleaning.ipynb`, Run All | ~1 min |
-| Model families | `DC_Models/02_model_exploration.ipynb`, Run All (lower `N_ITER` to go faster) | ~45 min |
-| Final model, figures | `DC_Models/03_final_model.ipynb`, Run All | ~3 min |
+| Feature vote on the training rows | `DC_Models/05_feature_selection_v2.ipynb`, Run All | ~10 min |
+| Model families, with and without the feature selection | `DC_Models/06_model_exploration_v2.ipynb`, Run All | ~2 h |
+| Final model, figures | `DC_Models/07_final_model_v2.ipynb`, Run All | ~15 min |
+| v1 model families and final model (60/20/20 split) | `DC_Models/02_model_exploration.ipynb`, then `DC_Models/03_final_model.ipynb`, Run All | ~45 min, ~3 min |
 | TabPFN challenger | `DC_Models/04_tabpfn_colab.ipynb` on Google Colab (L4 GPU, Prior Labs key as the secret `TABPFN_TOKEN`), Run All; Stage 7 runs locally from `DC_Models/tabpfn_validation_predictions.csv` | ~2 h |
-| Published model | `python train.py` then `python check_quality.py` | ~1 min |
+| Published model | `python train.py` then `python check_quality.py` | ~10 min |
 | The app, locally | `pip install gradio==6.32.0` then `python space/app.py` → http://127.0.0.1:7860 | |
 
-`train.py` must give the same test metrics as `03_final_model` (checked by
+`train.py` must give the same test metrics as `07_final_model_v2` (checked by
 `tests/test_model.py`). The split is identical on every computer: the fingerprints of
-the three sets are printed and asserted (train `1e2fece0c48e`, validation
-`920e3a74bf6e`, test `fe3f135ba61d`).
+the three sets are printed and asserted (train `c777804ad82c`, validation
+`c29157a6a96a`, test `30cfe90f8af5`).
 
 After changing a notebook, regenerate its `.py` copy:
 
 ```powershell
-python -m jupytext --to py:percent --opt notebook_metadata_filter=-all --opt cell_metadata_filter=-all DC_Models/03_final_model.ipynb
+python -m jupytext --to py:percent --opt notebook_metadata_filter=-all --opt cell_metadata_filter=-all DC_Models/07_final_model_v2.ipynb
 ```
 
 ## Deployment
@@ -164,4 +170,4 @@ patient-level bootstrap (D-020), nested grouped CV (D-021), decision curve analy
 (D-022), ranking objectives tuned on the capacity (D-023), comorbidity features
 (D-024), the three-level outcome (D-025), conformal risk intervals (D-027), fairness
 by intersections of groups (D-028), implementing the monitoring plan of D-035
-(model card, Monitoring), and the calibration of the TabPFN challenger with a rule written before the test (D-037).
+(model card, Monitoring), and scoring the TabPFN challenger on the new validation set, then its calibration with a rule written before the test (D-037, D-039).

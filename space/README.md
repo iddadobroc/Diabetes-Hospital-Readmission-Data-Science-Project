@@ -21,7 +21,7 @@ to come back.
 
 - **Patient at discharge**: the risk of one patient, its follow-up tier and the reasons.
 - **Discharge worklist**: a list of discharges ranked by risk and cut at the capacity.
-- **Evidence**: how the model was measured on 19,802 test discharges it never saw.
+- **Evidence**: how the model was measured on 14,902 test discharges it never saw.
 
 The app loads the model version written in `model_version.txt` from the model
 repository written in `model_repo.txt`; both files, and this folder, are uploaded by the
