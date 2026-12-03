@@ -1,9 +1,12 @@
-"""The final model: one recipe shared by `DC_Models/03_final_model` and `train.py`.
+"""The final model: one recipe shared by `DC_Models/07_final_model_v2` and `train.py`.
 
 Everything that defines the deployed model lives here, so that the notebook that
 measures it and the pipeline that publishes it build exactly the same object:
 
-- the tuned XGBoost hyperparameters (D-019, chosen in `DC_Models/02_model_exploration`);
+- the split it is fitted and measured on: the 70/15/15 split of D-039 (`split`);
+- the tuned XGBoost hyperparameters and the feature selection (D-039, chosen in
+  `DC_Models/06_model_exploration_v2`; the v1 recipe of D-019/D-032, measured in
+  `DC_Models/03_final_model` on the 60/20/20 split, is kept as `FINAL_PARAMS_V1`);
 - the calibration option declared before the test set was opened (D-022, D-032);
 - the follow-up capacity that defines the risk tiers (D-022);
 - the quality gate agreed before the test set was opened (D-032);
@@ -19,7 +22,13 @@ from sklearn.preprocessing import FunctionTransformer
 from xgboost import XGBClassifier
 
 from calibration import holdout_calibration, out_of_fold_calibration
-from features import GROUP
+from features import (
+    GROUP,
+    SPLIT_V2_FINGERPRINTS,
+    SPLIT_V2_SEED,
+    fingerprint,
+    split_stratified_by_patient,
+)
 from preprocessing import make_pipeline
 from selection import SelectedPreprocessor
 from scoring import (  # noqa: F401  (re-exported for the notebook and train.py)
@@ -31,10 +40,10 @@ from scoring import (  # noqa: F401  (re-exported for the notebook and train.py)
 
 SEED = 42
 
-# Best of the 15-combination random search of `02_model_exploration` (5.5), on the
-# grouped CV of the training rows: CV PR-AUC 0.2248, validation PR-AUC 0.2263. The exact
+# v1 (D-019, D-032): best of the 15-combination random search of `02_model_exploration`
+# (5.5) on the 60/20/20 split: CV PR-AUC 0.2248, validation PR-AUC 0.2263. The exact
 # values were recovered with ParameterSampler(space, n_iter=15, random_state=42).
-FINAL_PARAMS = {
+FINAL_PARAMS_V1 = {
     "n_estimators": 580,
     "learning_rate": 0.03738105868191797,
     "max_depth": 5,
@@ -45,15 +54,60 @@ FINAL_PARAMS = {
     "scale_pos_weight": 4.519545468159167,
 }
 
+# v2 (D-039): best of the 15-combination random search of `06_model_exploration_v2`
+# (Phase B, XGBoost with the feature selection, `min_votes` searched too) on the grouped
+# CV of the 69,537 training rows of the 70/15/15 split: CV PR-AUC 0.2260, validation
+# PR-AUC 0.2414 (0.2419 ± 0.0009 over 5 seeds). Copied from
+# `reports/model_selection_v2.json`.
+FINAL_PARAMS = {
+    "n_estimators": 393,
+    "learning_rate": 0.03920673972242137,
+    "max_depth": 4,
+    "min_child_weight": 4.464691453311351,
+    "subsample": 0.8430179407605753,
+    "colsample_bytree": 0.6831809216468459,
+    "reg_lambda": 2.3076168040117313,
+    "scale_pos_weight": 1.4180537144799796,
+}
+
+# Feature selection (D-038, adopted by the non-inferiority rule of D-039): the model
+# keeps the variables with at least MIN_VOTES of the 4 votes, voted again inside every
+# fit on its own fitting rows (18 of 37 on all the training rows of the v2 split).
+MIN_VOTES = 3
+
+# Folder where the selection memoises its votes (`selection.cached_vote`). None in
+# `train.py`; a notebook may set it to reuse the votes of its earlier runs. It never
+# changes the model: a vote is keyed on the rows it was computed on.
+VOTE_CACHE = None
+
+
+def split(df):
+    """The train / validation / test sets of the deployed model (D-039, 70/15/15).
+
+    Args:
+        df (pandas.DataFrame): The output of `features.clean` with default options.
+
+    Returns:
+        tuple: `(train, val, test)`.
+
+    Raises:
+        AssertionError: If the sets are not the frozen ones (fingerprints).
+    """
+    parts = split_stratified_by_patient(df, SPLIT_V2_SEED)
+    found = dict(zip(["train", "validation", "test"], map(fingerprint, parts)))
+    assert found == SPLIT_V2_FINGERPRINTS, f"the split changed: {found}"
+    return parts
+
+
 # Follow-up capacity (D-022): the hospital calls the riskiest 10% of the discharges
 # (High), and sends a reminder to the next 20% (Medium). Shares are cumulative.
 CAPACITY = {"High": 0.10, "Medium": 0.30}
 
 # Calibration option used for the deployed model (D-022): "A" (holdout) or "B" (out
-# of fold). Set from the rehearsal on validation, BEFORE the test set is opened (D-032):
-# B had the lower validation Brier score (0.0963 against 0.0968; the gap is under 0.001,
-# so B by the tie rule too), calibration slope 0.99 and a High tier of 9.98%.
-PRIMARY = "B"
+# of fold). Set from the rehearsal on validation, BEFORE the test set is opened (D-032).
+# v1: B (validation Brier 0.0963 against 0.0968). v2 (D-039): to be declared from the
+# rehearsal of `07_final_model_v2`; until then the test set stays closed.
+PRIMARY = None
 
 # Quality gate (D-032), written before the test set is opened: the published model
 # must meet every line on the test patients, or the pipeline stops.
@@ -67,10 +121,9 @@ QUALITY_GATE = {
 
 # One switch for the feature selection of D-038: True builds the model on the variables
 # chosen by the consensus of four methods (learned inside every fit); False builds the
-# model on all 37 features, exactly as it was before the selection. Off until the
-# re-measurement of D-039 (new 70/15/15 split) decides: the published model and its
-# test numbers are the ones of D-032.
-USE_FEATURE_SELECTION = False
+# model on all 37 features. On since D-039: on the validation rows of the 70/15/15 split
+# the selection was not inferior (PR-AUC +0.0048, paired 95% interval -0.0024..+0.0137).
+USE_FEATURE_SELECTION = True
 
 
 def build_pipeline(seed=SEED, select=None):
@@ -91,7 +144,8 @@ def build_pipeline(seed=SEED, select=None):
         **FINAL_PARAMS, tree_method="hist", random_state=seed, n_jobs=1
     )
     if USE_FEATURE_SELECTION if select is None else select:
-        return Pipeline([("prep", SelectedPreprocessor("onehot")), ("model", model)])
+        prep = SelectedPreprocessor("onehot", min_votes=MIN_VOTES, cache=VOTE_CACHE)
+        return Pipeline([("prep", prep), ("model", model)])
     return make_pipeline("onehot", model)
 
 

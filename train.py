@@ -1,20 +1,21 @@
-"""Train the published model: the recipe of D-032, rebuilt from the raw data.
+"""Train the published model: the recipe of D-039, rebuilt from the raw data.
 
 The GitHub pipeline runs this script on every push (schema of the course, W10): it
-cleans the data, rebuilds the frozen patient split, fits the final model on train +
-validation (calibration option B), scores it on the test patients with the baselines,
+cleans the data, rebuilds the frozen 70/15/15 patient split, fits the final model on
+train + validation (calibration option `PRIMARY`), scores it on the test patients with
+the baselines,
 and writes everything the quality gate, the Hugging Face model repository and the app
 need into `models/`:
 
 | file | what |
 |---|---|
-| `model.joblib` | the calibrated pipeline (preprocessing + XGBoost + isotonic calibrator) |
+| `model.joblib` | the calibrated pipeline (feature selection + preprocessing + XGBoost + isotonic calibrator) |
 | `metrics.json` | test metrics, baselines, tiers, the values checked by the gate |
 | `config.json` | what the app needs: features, input choices, typical values, ID mappings, cut-offs |
 | `sample_discharges.csv` | 2,000 test discharges in the raw UCI format, for the worklist demo |
 
 Every number must equal `reports/final_test_metrics.json`, written by
-`DC_Models/03_final_model` when the test set was opened (checked in the tests).
+`DC_Models/07_final_model_v2` when the test set was opened (checked in the tests).
 
     python scripts/fetch_data.py
     python train.py
@@ -50,23 +51,21 @@ from features import (  # noqa: E402
     FEATURES,
     GROUP,
     NUMERIC,
-    SPLIT_FINGERPRINTS,
-    SPLIT_SEED,
     TARGET,
     clean,
-    fingerprint,
-    split_by_patient,
 )
 from final_model import (  # noqa: E402
     CAPACITY,
     PRIMARY,
     QUALITY_GATE,
+    SEED,
     evaluate,
     fit_calibrated,
     inner_pipeline,
     lace_input_columns,
     make_lace_model,
     raw_scores,
+    split,
 )
 from preprocessing import make_pipeline  # noqa: E402
 
@@ -103,15 +102,13 @@ def main():
     """Rebuild the final model and write the four files of `models/`."""
     raw = add_mapping_descriptions(load_raw(), load_mappings())
     df = clean(raw)
-    train, val, test = split_by_patient(df, seed=SPLIT_SEED)
-    found = {"train": fingerprint(train), "validation": fingerprint(val),
-             "test": fingerprint(test)}
-    assert found == SPLIT_FINGERPRINTS, f"the split changed: {found}"
+    train, val, test = split(df)  # the 70/15/15 split of D-039, fingerprints checked
     dev = pd.concat([train, val])
 
-    # The final model (D-032): option PRIMARY on train + validation
-    model, _, reference_raw = fit_calibrated(PRIMARY, dev[FEATURES], dev[TARGET],
-                                             dev[GROUP])
+    # The final model (D-032, D-039): option PRIMARY on train + validation
+    model, _, reference_raw = fit_calibrated(
+        PRIMARY, dev[FEATURES], dev[TARGET], dev[GROUP]
+    )
     cutoffs = capacity_cutoffs(reference_raw, CAPACITY)
     # The variables the final model uses (all of FEATURES when there is no selection)
     model_features = getattr(
@@ -195,7 +192,9 @@ def main():
         "numeric_ranges": {
             col: [int(dev[col].min()), int(dev[col].quantile(0.99))] for col in NUMERIC
         },
-        "mappings": {col: {str(k): v for k, v in m.items()} for col, m in mappings.items()},
+        "mappings": {
+            col: {str(k): v for k, v in m.items()} for col, m in mappings.items()
+        },
         "excluded_discharge_codes": DEATH_OR_HOSPICE,
         "capacity": CAPACITY,
         "cutoffs_raw": cutoffs,
@@ -211,13 +210,22 @@ def main():
     (OUT / "config.json").write_text(json.dumps(config, indent=2))
 
     sample = raw[raw["encounter_id"].isin(test["encounter_id"])]
-    sample = sample[raw_columns].drop(columns=[GROUP]).sample(
-        SAMPLE_SIZE, random_state=SPLIT_SEED
+    sample = (
+        sample[raw_columns].drop(columns=[GROUP]).sample(SAMPLE_SIZE, random_state=SEED)
     )
     sample.to_csv(OUT / "sample_discharges.csv", index=False, na_rep="?")  # UCI format
 
-    print(json.dumps({"version": VERSION, "metrics": metrics_out["metrics"],
-                      "gate": gate_values, "reached_at_10pct": reached}, indent=2))
+    print(
+        json.dumps(
+            {
+                "version": VERSION,
+                "metrics": metrics_out["metrics"],
+                "gate": gate_values,
+                "reached_at_10pct": reached,
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
