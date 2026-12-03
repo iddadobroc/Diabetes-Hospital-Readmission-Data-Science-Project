@@ -109,6 +109,6 @@ jobs:
         run: |
           echo "$HF_USER/$MODEL_REPO_NAME" > space/model_repo.txt
           echo "$GITHUB_REF_NAME" > space/model_version.txt
-          cp src/features.py src/data_prep.py src/scoring.py src/ibcs.py space/
+          cp src/features.py src/data_prep.py src/scoring.py src/ibcs.py src/selection.py src/preprocessing.py space/
           mkdir -p space/figures && cp reports/figures/*.png space/figures/
           hf upload "$HF_USER/$SPACE_NAME" space . --repo-type space --commit-message "App for model $GITHUB_REF_NAME"

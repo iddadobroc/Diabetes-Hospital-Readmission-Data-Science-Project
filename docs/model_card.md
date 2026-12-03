@@ -42,7 +42,7 @@ Every claim below is a measured number; the decision log of the project
 
 | File | What |
 |---|---|
-| `model.joblib` | The pipeline: one-hot preprocessing, XGBoost (580 trees, depth 5), isotonic calibrator (scikit-learn 1.9.1, XGBoost 3.4.1 on one thread, trained on Windows by the GitHub pipeline, identical to the model measured in the project notebook; load with `joblib.load`, only from this trusted repository) |
+| `model.joblib` | The pipeline: feature selection (19 of the 37 features), one-hot preprocessing, XGBoost (393 trees, depth 4), isotonic calibrator (scikit-learn 1.9.1, XGBoost 3.4.1 on one thread, trained on Windows by the GitHub pipeline, identical to the model measured in the project notebook; load with `joblib.load`, only from this trusted repository) |
 | `config.json` | Features, input levels, typical values, ID mappings, capacity cut-offs, library versions |
 | `metrics.json` | Test metrics, baselines, tiers and the quality-gate values of this version |
 | `sample_discharges.csv` | 2,000 test discharges in the raw UCI format, for the demo worklist |
@@ -58,40 +58,62 @@ inpatient encounters of 71,518 diabetic patients. The 2,423 encounters that ende
 death or hospice are excluded (no readmission can be observed, and they are not a
 follow-up target), leaving 99,343. Positive class: readmitted in under 30 days (11.4%).
 
-Patients, not encounters, are split 60 / 20 / 20 into train, validation and test, so no
-patient is on two sides. The model of this repository is fitted on train + validation
-(79,541 encounters); its isotonic calibrator learns from grouped out-of-fold scores.
+Patients, not encounters, are split 70 / 15 / 15 into train, validation and test,
+stratified on the outcome, so no patient is on two sides (decision log D-039). The model
+of this repository is fitted on train + validation (84,441 encounters of 59,506
+patients); its isotonic calibrator learns from grouped out-of-fold scores.
+
+**Features.** Of the 37 prepared features, the model uses 19, chosen by a vote of four
+feature-selection methods (filter, L1 logistic regression, recursive elimination,
+random forest; at least 3 votes of 4) that runs again inside every fit (D-038):
+`age_band_order`, `time_in_hospital`, `num_lab_procedures`, `num_procedures`,
+`num_medications`, `number_diagnoses`, `number_emergency`, `number_inpatient`,
+`n_visits_last_year`, `payer_code`, `medical_specialty`, `discharge_disposition_desc`,
+`admission_source_desc`, `diag_1_group`, `diag_2_group`, `diag_3_group`, `diabetesMed`,
+`metformin`, `insulin`. The other 18 (race, gender, `change`, admission type, the
+glucose and HbA1c tests, outpatient visits, the counts of diabetes drugs prescribed and
+changed, and the diabetes drugs other than metformin and insulin) are still accepted as
+input, but the model gives them no weight (their contribution is 0); outpatient visits
+still count in `n_visits_last_year`, the total of the previous year's visits, which is
+used.
 
 ## Results on the test patients
 
-Measured once, on 19,802 encounters of 13,998 patients never used for fitting or
-choices (2,216 readmissions, 11.2%).
+Measured once, on 14,902 encounters of 10,484 patients never used for fitting or
+choices (1,698 readmissions, 11.4%).
 
 | Ranking method | PR-AUC | ROC-AUC | Readmissions reached with capacity for 10% of discharges |
 |---|---:|---:|---:|
-| **This model** | **0.238** | **0.674** | **565 of 2,216** |
-| Logistic regression | 0.218 | 0.667 | 523 |
-| LACE index (clinical score) | 0.140 | 0.571 | 336 |
-| Random order | 0.112 | 0.500 | 222 |
+| **This model** | **0.253** | **0.687** | **442 of 1,698** |
+| Logistic regression | 0.227 | 0.676 | 411 |
+| LACE index (clinical score) | 0.145 | 0.580 | 281 |
+| Random order | 0.114 | 0.500 | 170 |
 
-- **Calibration:** mean estimated risk 11.5% against 11.2% observed; slope 0.99; every
-  risk decile within 1.8 pp of its observed rate; Brier score 0.094.
+- **Uncertainty** (1,000 resamples of whole test patients): PR-AUC 0.229 to 0.281,
+  ROC-AUC 0.672 to 0.701; gain over LACE +0.107 PR-AUC (+0.089 to +0.128).
+- **Calibration:** mean estimated risk 11.5% against 11.4% observed (+0.07 pp); slope
+  1.06; every risk decile within 1.6 pp of its observed rate; Brier score 0.095.
 - **Tiers** (set by capacity, not by a fixed threshold): High = the 10% of discharges
-  with the highest risk (observed rate 28.8%, 25% of all readmissions); Medium = the
-  next 20%; High + Medium hold 52% of the readmissions.
+  with the highest risk (on test 10.6% of the encounters, observed rate 29.0%, 27% of all
+  readmissions); Medium = the next 20%; High + Medium hold 30.0% of the encounters and
+  53% of the readmissions. Precision and recall in the top 10%: 0.296 and 0.260.
 - **Quality gate** (fixed before the test set was opened): PR-AUC at least 0.20, at
   least 0.01 above LACE, High-tier recall at least 0.20, calibration gap at most 1 pp.
-  Passed on all four lines.
-- **Validation** (before the test): PR-AUC 0.229 ± 0.001 over 5 seeds.
+  Passed on all four lines (0.253; +0.107; 0.269; 0.07 pp).
+- **Validation** (before the test): PR-AUC 0.241 ± 0.001 over 5 seeds.
+- **All 37 features** (reported for information, nothing chosen after the test): the
+  same recipe without the feature selection scores PR-AUC 0.249 on the same patients.
 
 ## Fairness
 
 Share of each group's readmissions reached by the High tier on test (groups with at
-least 500 encounters): Caucasian 26%, African American 21%; age under 50 34%, 50-59 27%,
-60-69 22%, 70-79 25%, 80 and over 21%; female 27%, male 23% (all: 25%). The estimated
-risk is within 1 pp of the observed rate in each of these groups. The intervals by
-patient overlap (under 50: 23-46%, 80 and over: 17-25%), so the lower share for older
-patients is a direction to watch, not a proven disparity. Groups under 500 encounters
+least 500 encounters): Caucasian 27%, African American 29%; age under 50 41%, 50-59 26%,
+60-69 30%, 70-79 24%, 80 and over 18%; female 25%, male 29% (all: 27%). The estimated
+risk is within 0.7 pp of the observed rate in each of these groups. The intervals by
+patient no longer overlap at the two ends of the age range (under 50: 31-50%, 80 and
+over: 13-22%), and the gap has the same sign on validation (30% under 50, 19% at 80 and
+over) and in the earlier model: older patients' readmissions reach the High tier less
+often, a disparity to report and watch. Groups under 500 encounters
 (Asian, Hispanic, Other, Unknown race) are too small to assess; gender Unknown/Invalid
 (3 encounters) is not reported.
 
@@ -116,17 +138,20 @@ Not implemented in this prototype, and not testable on this dataset, which has n
 
 - **Ranking, not certainty:** in the High tier 71% of the patients are not readmitted.
   The model tells the team where to look first, not who will come back.
-- **Very high risks are uncertain:** above 60% the calibration rests on a few dozen
-  test patients (43, of whom 58% were readmitted), and its last isotonic step reaches
-  100% on 1 patient (not readmitted). The app shows such risks as "over 60%".
+- **Very high risks are uncertain:** the highest step of the isotonic calibration is
+  62%, and above 50% it rests on a few dozen test patients (47, of whom 64% were
+  readmitted; 7 above 60%). The app shows risks above 60% as "over 60%".
 - **Labels:** readmissions to hospitals outside the network are recorded as "no", so
   some negatives are unobserved positives.
 - **Era and population:** US hospitals, 1999-2008; practice and coding have changed.
 - **Features:** 3 diagnosis codes per encounter, no lab values beyond HbA1c and glucose
   flags, no dates (`encounter_id` order is only approximately chronological).
-- **Test set:** the same test patients had been scored once by an earlier model of the
-  team (PR-AUC 0.232; decision log D-031). No choice of this model used that score, but
-  the estimate is not perfectly blind.
+- **Test set:** this test set (70/15/15 split, D-039) was opened once, for a recipe
+  frozen beforehand. The earlier split's test set had been opened twice (D-031, D-032:
+  PR-AUC 0.238 for the v1 model on all 37 features), and the team's choices (cleaning,
+  features, search spaces, gate) were written with those results; part of those patients
+  are in the new test set. The estimate is honest for the recipe, but not perfectly
+  blind, and with 14,902 encounters its interval is wide (PR-AUC 0.23 to 0.28).
 - **Explanations** (TreeSHAP contributions shown by the app) describe associations in
   the data, not causes.
 - **Serialization:** `model.joblib` is a pickle; load it only from this repository.

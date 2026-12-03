@@ -26,7 +26,14 @@ from calibration import (  # noqa: E402
     raw_scores,
     tier_report,
 )
-from evaluation import cv_summary, leaderboard, rate_by, scores  # noqa: E402
+from evaluation import (  # noqa: E402
+    cv_summary,
+    grouped_cv_scores,
+    leaderboard,
+    paired_patient_bootstrap,
+    rate_by,
+    scores,
+)
 from features import (  # noqa: E402
     FEATURES,
     GROUP,
@@ -39,6 +46,7 @@ from features import (  # noqa: E402
     icd9_group,
     prepare_features,
     split_by_patient,
+    split_stratified_by_patient,
 )
 import llm  # noqa: E402
 from models import (  # noqa: E402
@@ -47,7 +55,9 @@ from models import (  # noqa: E402
     XGBAFTClassifier,
     with_seed,
 )
-from preprocessing import make_preprocessor  # noqa: E402
+from preprocessing import make_pipeline, make_preprocessor  # noqa: E402
+from scoring import contributions  # noqa: E402
+import selection  # noqa: E402
 
 
 def raw_rows(n=6, **columns):
@@ -235,6 +245,27 @@ class TestSplits(unittest.TestCase):
         self.assertFalse(sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
         self.assertEqual(len(train) + len(val) + len(test), len(self.df))
 
+    def test_split_stratified_by_patient(self):
+        """70/15/15, no shared patient, every row once, the same `<30` rate (D-039)."""
+        rng = np.random.default_rng(1)
+        visits = rng.integers(1, 4, 4000)  # 4,000 patients with 1 to 3 encounters
+        df = pd.DataFrame(
+            {
+                "encounter_id": rng.permutation(visits.sum()),
+                GROUP: np.repeat(np.arange(4000), visits),
+                TARGET: (rng.random(visits.sum()) < 0.11).astype(int),
+            }
+        )
+        parts = split_stratified_by_patient(df, seed=2026)
+        sets = [set(part[GROUP]) for part in parts]
+        self.assertFalse(sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
+        self.assertEqual(
+            sorted(pd.concat(parts)["encounter_id"]), sorted(df["encounter_id"])
+        )
+        for part, share in zip(parts, (0.70, 0.15, 0.15)):
+            self.assertAlmostEqual(len(part) / len(df), share, delta=0.01)
+            self.assertAlmostEqual(part[TARGET].mean(), df[TARGET].mean(), delta=0.005)
+
     def test_first_encounter_only(self):
         """One row per patient: the one with the smallest encounter_id."""
         first = first_encounter_only(self.df)
@@ -278,6 +309,31 @@ class TestEvaluation(unittest.TestCase):
         s = scores(np.array([0, 0, 0, 1]), np.array([0.1, 0.2, 0.3, 0.9]))
         self.assertEqual(s["pr_auc"], 1.0)
         self.assertEqual(s["roc_auc"], 1.0)
+
+    def test_paired_bootstrap(self):
+        """A model against itself differs by 0; a better one has an interval above 0."""
+        rng = np.random.default_rng(0)
+        groups = np.repeat(np.arange(500), 2)
+        y = rng.integers(0, 2, 1000)
+        good, noise = y + rng.normal(0, 0.8, 1000), rng.normal(size=1000)
+        same = paired_patient_bootstrap(y, good, good, groups, n_boot=50)
+        self.assertTrue((same.to_numpy() == 0).all())
+        better = paired_patient_bootstrap(y, good, noise, groups, n_boot=50)
+        self.assertGreater(better.loc["pr_auc", "low"], 0)
+
+    def test_grouped_cv_scores(self):
+        """One row per fold, and the folds never share a patient (asserted inside)."""
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.model_selection import StratifiedGroupKFold
+
+        rng = np.random.default_rng(0)
+        X = pd.DataFrame({"x": rng.normal(size=600)})
+        y = pd.Series((X["x"] + rng.normal(size=600) > 1).astype(int))
+        groups = pd.Series(np.repeat(np.arange(200), 3))
+        cv = StratifiedGroupKFold(5, shuffle=True, random_state=0)
+        out = grouped_cv_scores(LogisticRegression(), X, y, groups, cv)
+        self.assertEqual(list(out["fold"]), [1, 2, 3, 4, 5])
+        self.assertTrue((out["roc_auc"] > 0.6).all())
 
     def test_tables(self):
         """The leaderboard is sorted by validation PR-AUC; cv_summary is mean ± std."""
@@ -506,6 +562,182 @@ class TestLanguageModelData(unittest.TestCase):
         sample = llm.balanced_sample(parts["fit"])
         self.assertEqual(sample[TARGET].mean(), 0.5)
         self.assertTrue(set(sample["patient_nbr"]) <= fit)
+
+
+class TestSelection(unittest.TestCase):
+    """The votes learn only from the rows given, and keep the useful, non-repeated ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        n = 4000
+        signal = rng.normal(size=n)
+        cls.y = (signal + rng.normal(size=n) > 1.3).astype(int)
+        cls.X = pd.DataFrame(
+            {
+                "signal": signal,
+                "copy": signal * 2 + 1,
+                "noise": rng.normal(size=n),
+                "useful_group": np.where(cls.y == 1, "a", rng.choice(["a", "b"], n)),
+                "noise_group": rng.choice(["x", "y", "z"], n),
+            }
+        )
+        cls.numeric = ["signal", "copy", "noise"]
+        cls.categorical = ["useful_group", "noise_group"]
+
+    def votes(self, rows=slice(None)):
+        return selection.vote(
+            self.X.iloc[rows], self.y[rows], self.numeric, self.categorical, keep=3
+        )
+
+    def test_useful_variables_get_more_votes_than_noise(self):
+        table = self.votes()
+        self.assertGreater(table.loc["signal", "votes"], table.loc["noise", "votes"])
+        self.assertGreater(
+            table.loc["useful_group", "votes"], table.loc["noise_group", "votes"]
+        )
+
+    def test_votes_depend_only_on_the_rows_given(self):
+        first = self.votes(slice(0, 2000))
+        shuffled_outside = self.X.copy()
+        shuffled_outside.iloc[2000:] = (
+            shuffled_outside.iloc[2000:].sample(frac=1, random_state=1).to_numpy()
+        )
+        again = selection.vote(
+            shuffled_outside.iloc[:2000],
+            self.y[:2000],
+            self.numeric,
+            self.categorical,
+            keep=3,
+        )
+        pd.testing.assert_frame_equal(first, again)
+
+    def test_a_repeated_variable_is_dropped(self):
+        table = self.votes()
+        kept = selection.select(table, self.X, 0, numeric=self.numeric)
+        self.assertEqual(len({"signal", "copy"} & set(kept)), 1)
+
+    def selector(self):
+        return selection.SelectedPreprocessor(
+            "onehot", 3, self.numeric, self.categorical, keep=3
+        )
+
+    def test_selector_keeps_the_input_format_and_ignores_the_rest(self):
+        pre = self.selector().fit(self.X, self.y)
+        self.assertTrue({"signal", "copy"} & set(pre.kept_))
+        self.assertNotIn("noise_group", pre.kept_)
+        dropped = [c for c in self.X if c not in pre.kept_]
+        changed = self.X.copy()
+        changed[dropped] = changed[dropped].iloc[::-1].to_numpy()
+        pd.testing.assert_frame_equal(pre.transform(self.X), pre.transform(changed))
+        # The same columns, in the same order, on rows it was not fitted on
+        self.assertEqual(
+            list(pre.transform(self.X.tail(5)).columns),
+            list(pre.transform(self.X.head(5)).columns),
+        )
+
+    def test_selector_learns_only_from_the_rows_it_is_fitted_on(self):
+        first = self.selector().fit(self.X.iloc[:2000], self.y[:2000])
+        other = self.X.copy()
+        other.iloc[2000:] = other.iloc[2000:].sample(frac=1, random_state=3).to_numpy()
+        again = self.selector().fit(other.iloc[:2000], self.y[:2000])
+        self.assertEqual(first.kept_, again.kept_)
+        # Cloning gives an unfitted copy: nothing is carried from one fit to the next
+        self.assertFalse(hasattr(clone(first), "kept_"))
+
+    def test_selector_for_models_with_native_categories(self):
+        """`none` gives the kept raw columns; `ordinal` feeds HGB's native categories."""
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from sklearn.pipeline import Pipeline
+
+        raw = selection.SelectedPreprocessor(
+            "none", 3, self.numeric, self.categorical, keep=3
+        ).fit(self.X, self.y)
+        pd.testing.assert_frame_equal(raw.transform(self.X), self.X[raw.kept_])
+        hgb = Pipeline(
+            [
+                (
+                    "prep",
+                    selection.SelectedPreprocessor(
+                        "ordinal", 3, self.numeric, self.categorical, keep=3
+                    ),
+                ),
+                (
+                    "model",
+                    HistGradientBoostingClassifier(
+                        max_iter=10, categorical_features="from_dtype"
+                    ),
+                ),
+            ]
+        ).fit(self.X, self.y)
+        self.assertTrue(hgb.named_steps["model"].is_categorical_.any())
+        self.assertEqual(hgb.predict_proba(self.X.head(5)).shape, (5, 2))
+
+    def test_cached_votes_equal_fresh_votes(self):
+        """The memoised vote returns exactly the vote computed from scratch."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            cached = selection.cached_vote(folder)
+            args = (self.X, self.y, self.numeric, self.categorical, 3)
+            first, second = cached(*args), cached(*args)
+        pd.testing.assert_frame_equal(first, self.votes())
+        pd.testing.assert_frame_equal(second, first)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("interpret") and importlib.util.find_spec("lightgbm"),
+        "interpret or lightgbm not installed (pipeline CI)",
+    )
+    def test_search_builds_both_arms_of_every_family(self):
+        """Same families with and without the selection; the selection searches min_votes."""
+        import search
+
+        plain = search.families(42, 7.8)
+        chosen = search.families(42, 7.8, select=True)
+        self.assertEqual(list(plain), list(chosen))
+        for name in plain:
+            clone(plain[name]["pipe"]), clone(chosen[name]["pipe"])
+            self.assertNotIn("prep__min_votes", plain[name]["space"])
+            self.assertEqual(
+                chosen[name]["space"]["prep__min_votes"], search.MIN_VOTES_CHOICES
+            )
+            self.assertIsInstance(
+                chosen[name]["pipe"].named_steps["prep"], selection.SelectedPreprocessor
+            )
+            self.assertGreater(chosen[name]["n_iter"], 0)
+
+    def test_the_switch_of_the_final_model(self):
+        from sklearn.compose import ColumnTransformer
+
+        import final_model
+
+        off = final_model.build_pipeline(select=False)
+        on = final_model.build_pipeline(select=True)
+        self.assertIsInstance(off.named_steps["prep"], ColumnTransformer)
+        self.assertIsInstance(on.named_steps["prep"], selection.SelectedPreprocessor)
+        self.assertEqual(
+            off.named_steps["model"].get_params(), on.named_steps["model"].get_params()
+        )
+
+    def test_explanations_work_when_a_variable_is_left_out(self):
+        from xgboost import XGBClassifier
+
+        numeric, categorical = ["signal", "copy"], ["useful_group"]
+        pipe = make_pipeline(
+            "onehot",
+            XGBClassifier(n_estimators=5, n_jobs=1),
+            numeric=numeric,
+            categorical=categorical,
+            all_levels=(),
+        ).fit(self.X, self.y)
+        features = list(self.X.columns)
+        effect = contributions(pipe, self.X.head(50), features)
+        self.assertEqual(list(effect.columns), features + ["bias"])
+        self.assertTrue((effect[["noise", "noise_group"]] == 0).all().all())
+        raw = pipe.predict_proba(self.X.head(50))[:, 1]
+        np.testing.assert_allclose(
+            effect.sum(axis=1), np.log(raw / (1 - raw)), atol=1e-4
+        )
 
 
 if __name__ == "__main__":

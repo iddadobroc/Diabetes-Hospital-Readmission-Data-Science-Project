@@ -19,7 +19,7 @@ The app has four tabs:
 |---|---|---|
 | Patient at discharge | Clinicians, discharge staff | Risk of one patient, its follow-up tier, and the reasons |
 | Discharge worklist | Director of Care Quality, follow-up team | Ranks a list of discharges and cuts it at the follow-up capacity |
-| Evidence | Evaluators, the Director | How the model was measured on 19,802 test discharges it never saw |
+| Evidence | Evaluators, the Director | How the model was measured on 14,902 test discharges it never saw |
 | About | Everyone | Intended use, uses it must not have, data, limits |
 
 The meaning of every input column is in the [data dictionary](data_dictionary.md).
@@ -37,17 +37,23 @@ The page opens with a typical patient already scored.
 | Admission source | `admission_source_id` | Emergency Room also sets the admission type to Emergency, any other source to Elective |
 | Primary diagnosis group | `diag_1` | One representative ICD-9 code per Strack group (e.g. heart failure 428 for Circulatory) |
 | Admitting specialty | `medical_specialty` | The 20 most frequent, or "Not recorded" |
-| Inpatient stays / Emergency visits / Outpatient visits in the previous year | `number_inpatient`, `number_emergency`, `number_outpatient` | Previous inpatient stays weigh the most in the model |
+| Inpatient stays / Emergency visits / Outpatient visits in the previous year | `number_inpatient`, `number_emergency`, `number_outpatient` | Previous inpatient stays weigh the most in the model. Outpatient visits count only through the total of the year's visits |
 | Days in hospital | `time_in_hospital` | 1 to 14 |
 | Medications given during the stay | `num_medications` | All drugs, not only diabetes drugs |
 | Lab procedures | `num_lab_procedures` | |
 | Number of diagnoses recorded | `number_diagnoses` | |
-| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing) |
-| Insulin at discharge | `insulin` | `Up` or `Down` also sets "medication changed" |
+| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing). Not used by the model: it does not change the risk |
+| Insulin at discharge | `insulin` | `Up` or `Down` also sets "medication changed", a column the model does not use |
 
 Every other column of the data (race, payer, the other drugs, secondary diagnoses...)
 takes its typical value: the most frequent value (the median for counts) of the
 discharges the model was fitted on (train + validation patients).
+
+The model uses 19 of the 37 prepared features, chosen by a feature-selection vote
+(decision log D-038, D-039; the list is in the [data dictionary](data_dictionary.md)).
+The others, such as the HbA1c and glucose tests, race, gender and the diabetes drugs
+other than metformin and insulin, are accepted but do not change the risk: their
+contribution to the reasons is always 0.
 
 **Step 2: click "Estimate the risk"**, or click one of the three examples under the
 form (low, medium, high risk), which fill the form; then click the button.
@@ -55,7 +61,7 @@ form (low, medium, high risk), which fill the form; then click the button.
 **Step 3: read the answer** on the right, from top to bottom:
 
 1. **The risk**, e.g. "7.5% risk of readmission within 30 days", next to the average
-   discharge (11.2%). The risk is calibrated: of 100 patients with 7.5%, about 7 or 8
+   discharge (11.4%). The risk is calibrated: of 100 patients with 7.5%, about 7 or 8
    come back within 30 days. Risks above 60% are shown as "over 60%", because the data
    cannot support a near-certainty there.
 2. **The tier** and **the suggested follow-up**:
@@ -76,9 +82,9 @@ form (low, medium, high risk), which fill the form; then click the button.
    would lower the risk.
 
 Try it: start from the "low risk" example and raise "Inpatient stays in the previous
-year" from 0 to 4: the risk goes from about 3% to about 11% (still Low tier: the High
-tier starts at the riskiest 10% of discharges), and "Inpatient stays, previous year"
-turns from a green bar into a red one. Then open the "high risk" example to see a High
+year" from 0 to 4: the risk goes from about 2% to about 12% (Medium tier, not yet High:
+the High tier starts at the riskiest 10% of discharges), and "Inpatient stays, previous
+year" turns from a green bar into a red one. Then open the "high risk" example to see a High
 tier.
 
 ## 2. Discharge worklist
@@ -151,7 +157,7 @@ training patients would make the model look better than it is.
 
 ## 3. Evidence
 
-The numbers of the published model, measured once on 19,802 test discharges of 13,998
+The numbers of the published model, measured once on 14,902 test discharges of 10,484
 patients: PR-AUC and ROC-AUC against the logistic regression, the LACE clinical score and
 a random order; readmissions reached with 10% capacity; calibration; then the six
 figures of the report (model against baselines, capture curve by capacity, calibration,
@@ -186,9 +192,9 @@ the Space reads the published version from Hugging Face. To rebuild the example 
 3. **The worklist** (90 s), Worklist tab, no upload, 10% capacity: of the 2,000 test
    discharges, the list reaches clearly more readmissions than calling at random. Then
    load `ward_one_day.csv`: four calls for a ward's day, with risk and main reason.
-4. **The evidence** (60 s), Evidence tab: 565 of 2,216 test readmissions reached with
-   10% capacity, 229 more than the LACE score; calibration (11.5% estimated against
-   11.2% observed); the fairness figure (older patients' readmissions reach the High
+4. **The evidence** (60 s), Evidence tab: 442 of 1,698 test readmissions reached with
+   10% capacity, 161 more than the LACE score; calibration (11.5% estimated against
+   11.4% observed); the fairness figure (older patients' readmissions reach the High
    tier less often).
 5. **The limits** (30 s): 1999-2008 US data, readmissions outside the network recorded
    as "no", most High-tier patients are not readmitted; a clinician reviews every list.

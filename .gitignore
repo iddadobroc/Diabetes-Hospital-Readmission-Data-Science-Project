@@ -18,6 +18,10 @@ reports/*.html
 
 # Course material (slides, labs, datasets, tokens): local reference only, never published
 Enterprise Data Science Bootcamp(slides and labs from the professor classes)/
+Useful ML Slides & Labs/
+
+# Memoised feature-selection votes of the searches (D-039), rebuilt on demand
+.cache/
 
 # Editor settings
 .vscode/
@@ -29,5 +33,7 @@ space/features.py
 space/data_prep.py
 space/scoring.py
 space/ibcs.py
+space/selection.py
+space/preprocessing.py
 space/figures/
 space/sample_discharges.csv

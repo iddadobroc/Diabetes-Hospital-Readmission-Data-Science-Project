@@ -18,10 +18,13 @@ from features import (  # noqa: E402
     FEATURES,
     SPLIT_FINGERPRINTS,
     SPLIT_SEED,
+    SPLIT_V2_FINGERPRINTS,
+    SPLIT_V2_SEED,
     TARGET,
     clean,
     fingerprint,
     split_by_patient,
+    split_stratified_by_patient,
 )
 
 DATA = ROOT / "data" / "diabetic_data.csv"
@@ -53,8 +56,14 @@ class TestData(unittest.TestCase):
 
     def test_values_in_range(self):
         """Counts are non-negative, stays 1-14 days, the outcome has three levels."""
-        counts = ["number_outpatient", "number_emergency", "number_inpatient",
-                  "num_lab_procedures", "num_procedures", "num_medications"]
+        counts = [
+            "number_outpatient",
+            "number_emergency",
+            "number_inpatient",
+            "num_lab_procedures",
+            "num_procedures",
+            "num_medications",
+        ]
         self.assertTrue((self.raw[counts] >= 0).all().all())
         self.assertTrue(self.raw["time_in_hospital"].between(1, 14).all())
         self.assertEqual(set(self.raw["readmitted"]), {"<30", ">30", "NO"})
@@ -75,6 +84,12 @@ class TestData(unittest.TestCase):
         parts = split_by_patient(self.clean, SPLIT_SEED)
         found = dict(zip(["train", "validation", "test"], map(fingerprint, parts)))
         self.assertEqual(found, SPLIT_FINGERPRINTS)
+
+    def test_split_v2_is_the_frozen_one(self):
+        """The 70/15/15 split has the fingerprints of the decision log (D-039)."""
+        parts = split_stratified_by_patient(self.clean, SPLIT_V2_SEED)
+        found = dict(zip(["train", "validation", "test"], map(fingerprint, parts)))
+        self.assertEqual(found, SPLIT_V2_FINGERPRINTS)
 
 
 if __name__ == "__main__":

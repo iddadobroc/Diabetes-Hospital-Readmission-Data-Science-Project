@@ -8,7 +8,7 @@ the notebooks (`features.py`, `scoring.py`, copied next to this file by the pipe
    follow-up tier it implies, and the reasons behind it.
 2. **Discharge worklist**: a list of discharges ranked by risk, cut at the follow-up
    capacity of the hospital.
-3. **Evidence**: how the model was measured on 19,802 test discharges it never saw.
+3. **Evidence**: how the model was measured on 14,902 test discharges it never saw.
 4. **About**: intended use, uses it must not have, data and limits.
 
 Charts follow the IBCS standards: a message first, a three-line title, no gauges or
@@ -105,9 +105,9 @@ MAPPINGS = {
 }
 TYPICAL = CONFIG["typical"]
 BASE_RATE = METRICS["test"]["rate"]
-# Above 60% the isotonic calibration rests on a few dozen patients (observed rate about
-# 58% on test) and its last step reaches 100% on 1 of them: risks above this are shown as
-# "over 60%", never as a near-certainty (model card, limitations).
+# Above 50% the isotonic calibration rests on a few dozen test patients (47, observed rate
+# 64%) and its highest step is 62%: risks above 60% are shown as "over 60%", never as a
+# near-certainty (model card, limitations).
 MAX_SHOWN = 0.60
 CUTOFFS = CONFIG["cutoffs_raw"]
 
@@ -426,7 +426,7 @@ def evidence_markdown():
         f"{b['LACE index']['roc_auc']:.3f} | {r['LACE index']:,} |\n"
         f"| Random order | {t['rate']:.3f} | 0.500 | {r['Random order']:.0f} |\n\n"
         f"Calibration: mean estimated risk {100 * t['mean_risk']:.1f}% against "
-        f"{100 * t['rate']:.1f}% observed. Quality gate (decision log D-032): passed. "
+        f"{100 * t['rate']:.1f}% observed. Quality gate (decision log D-032, D-039): passed. "
         f"Model {VERSION}, published by the GitHub pipeline."
     )
 
@@ -462,15 +462,20 @@ risk, it does not measure the effect of an intervention).
 
 **Data.** UCI Diabetes 130-US hospitals, 1999-2008 (Strack et al. 2014): 101,766
 encounters of 71,518 patients. Encounters ending in death or hospice are excluded
-(no readmission can be observed). Patients are split 60 / 20 / 20 into train,
-validation and test, never with one patient in two sets.
+(no readmission can be observed). Patients are split 70 / 15 / 15 into train,
+validation and test, stratified on the outcome, never with one patient in two sets.
+
+**Model.** XGBoost with isotonic calibration. A vote of four feature-selection methods
+keeps 19 of the 37 prepared features; the others (for example race, gender, the HbA1c
+and glucose tests, and the diabetes drugs other than metformin and insulin) are accepted
+as input but do not change the risk.
 
 **Limits.** Readmissions to hospitals outside the network are recorded as "no"; the
 data is 15 to 25 years old; only 3 diagnosis codes per encounter; the model is better
 at ranking (PR-AUC {METRICS['metrics']['pr_auc']:.2f}, against {BASE_RATE:.2f} at
 random) than at certainty: most High-tier patients are not readmitted. Group results
 are in the Evidence tab; older patients' readmissions tend to reach the High tier less
-often (21% at 80 and over, 25% overall).
+often (18% at 80 and over, 27% overall).
 
 **Project.** NOVA IMS, Enterprise Data Science Bootcamp 2026. Code, decision log and
 model card: see the GitHub repository and the model repository `{MODEL_REPO}`.
@@ -546,7 +551,9 @@ FEATURE_HELP = {
     "outpatient": (
         "How many outpatient visits the patient had in the 12 months before this stay: "
         "appointments or treatments without an overnight stay. 0 = none; 1 to 10 = the "
-        "number of visits. More than 8 out of 10 patients in the data have 0."
+        "number of visits. More than 8 out of 10 patients in the data have 0. The model "
+        "does not use this count on its own: it adds to the total of visits in the "
+        "previous year, which the model uses."
     ),
     "days": (
         "The length of this stay, in days, from admission to discharge: 1 to 14 in the "
@@ -571,13 +578,15 @@ FEATURE_HELP = {
         "HbA1c is a blood test that shows the average blood sugar of the last 2 to 3 "
         "months, in %. None = the test was not done during this stay (83% of the "
         "patients): a real answer, not a missing value. Norm = normal, below 7%. >7 = "
-        "between 7% and 8%. >8 = above 8%: poorly controlled diabetes."
+        "between 7% and 8%. >8 = above 8%: poorly controlled diabetes. The model does "
+        "not use this test (the feature selection left it out), so it does not change "
+        "the risk."
     ),
     "insulin": (
         "What happened to the patient's insulin, the main injected diabetes medicine, "
         "during the stay. No = not prescribed. Steady = prescribed, same dose. Up = dose "
-        "increased. Down = dose decreased. Up or Down also tells the model that the "
-        "diabetes treatment was changed."
+        "increased. Down = dose decreased. Up or Down also marks the diabetes treatment "
+        "as changed, a column the model does not use."
     ),
     "upload": (
         "A CSV file with one discharge per row, in the format of the UCI file "
