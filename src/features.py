@@ -14,7 +14,7 @@ import hashlib
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold
 
 # Discharge codes found in IDS_mapping.csv by searching "Expired" (D-004) and
 # "Hospice" (D-005); 21 never occurs in the data.
@@ -458,13 +458,62 @@ def split_by_patient(df, seed, test_size=0.20, val_size=0.25):
     return train, val, test
 
 
+def split_stratified_by_patient(df, seed, n_blocks=20, test_blocks=3, val_blocks=3):
+    """Split 70/15/15 into train, validation and test, grouped AND stratified (D-039).
+
+    `StratifiedGroupKFold` cuts the patients into `n_blocks` blocks of about 5% of the
+    encounters each, with about the same `<30` rate in every block; whole blocks are
+    then assigned to the sets (default 3 test, 3 validation, 14 train: 15/15/70). A
+    patient lives in one block only, so never in two sets (D-010), and the three sets
+    keep the class ratio, which `GroupShuffleSplit` (`split_by_patient`) does not.
+
+    Args:
+        df (pandas.DataFrame): The output of `clean`.
+        seed (int): The random seed of the block assignment.
+        n_blocks (int): Number of blocks of patients.
+        test_blocks (int): Blocks given to the test set.
+        val_blocks (int): Blocks given to the validation set.
+
+    Returns:
+        tuple: `(train, val, test)`, three DataFrames.
+
+    Raises:
+        AssertionError: If a patient ends up in two sets.
+    """
+    blocks = StratifiedGroupKFold(n_splits=n_blocks, shuffle=True, random_state=seed)
+    block_of = np.empty(len(df), dtype=int)
+    for k, (_, idx) in enumerate(blocks.split(df, df[TARGET], groups=df[GROUP])):
+        block_of[idx] = k
+    test = df[block_of < test_blocks]
+    val = df[(block_of >= test_blocks) & (block_of < test_blocks + val_blocks)]
+    train = df[block_of >= test_blocks + val_blocks]
+
+    patients = [set(part[GROUP]) for part in (train, val, test)]
+    assert not patients[0] & patients[1], "a patient is in train and validation"
+    assert not patients[0] & patients[2], "a patient is in train and test"
+    assert not patients[1] & patients[2], "a patient is in validation and test"
+    return train, val, test
+
+
 # Fingerprints of the frozen split (seed 42, default cleaning): two computers, or the
 # CI runner, have the same three sets if and only if they print the same values.
+# This is the 60/20/20 split of D-010, kept for the notebooks that document it; the
+# re-measurement of D-039 uses the 70/15/15 split below.
 SPLIT_SEED = 42
 SPLIT_FINGERPRINTS = {
     "train": "1e2fece0c48e",
     "validation": "920e3a74bf6e",
     "test": "fe3f135ba61d",
+}
+
+# The 70/15/15 split of D-039 (`split_stratified_by_patient`, default cleaning), with a
+# seed fixed before any result on it: 69,537 / 14,904 / 14,902 encounters of
+# 48,966 / 10,540 / 10,484 patients.
+SPLIT_V2_SEED = 2026
+SPLIT_V2_FINGERPRINTS = {
+    "train": "c777804ad82c",
+    "validation": "c29157a6a96a",
+    "test": "30cfe90f8af5",
 }
 
 

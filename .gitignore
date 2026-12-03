@@ -20,6 +20,9 @@ reports/*.html
 Enterprise Data Science Bootcamp(slides and labs from the professor classes)/
 Useful ML Slides & Labs/
 
+# Memoised feature-selection votes of the searches (D-039), rebuilt on demand
+.cache/
+
 # Editor settings
 .vscode/
 

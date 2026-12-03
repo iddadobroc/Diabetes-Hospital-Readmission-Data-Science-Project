@@ -134,6 +134,82 @@ def rate_by(df, col, target, group, z=1.96):
     return pd.DataFrame(rows).set_index(col)
 
 
+def grouped_cv_scores(pipe, X, y, groups, cv):
+    """Score one pipeline fold by fold, refitting it (preprocessing included) each time.
+
+    Args:
+        pipe: An unfitted scikit-learn pipeline.
+        X (pandas.DataFrame): The features of the rows to cross-validate.
+        y (pandas.Series): Their target.
+        groups (pandas.Series): Their patient: no patient is on both sides of a fold.
+        cv: A grouped splitter (`StratifiedGroupKFold`).
+
+    Returns:
+        pandas.DataFrame: One row per fold, with the columns of `scores`.
+    """
+    from sklearn.base import clone
+
+    out = []
+    for fold, (fit_idx, out_idx) in enumerate(cv.split(X, y, groups), start=1):
+        assert not set(groups.iloc[fit_idx]) & set(groups.iloc[out_idx])
+        model = clone(pipe).fit(X.iloc[fit_idx], y.iloc[fit_idx])
+        p = model.predict_proba(X.iloc[out_idx])[:, 1]
+        out.append({"fold": fold} | scores(y.iloc[out_idx], p))
+    return pd.DataFrame(out)
+
+
+def paired_patient_bootstrap(y, a, b, groups, n_boot=1000, seed=42, top=0.10):
+    """The difference of two models scored on the same rows, resampling whole patients.
+
+    The method of D-036 and D-037: the patients are drawn with replacement `n_boot`
+    times, the same draws for both models, and the difference of each metric is
+    measured on every draw. Pairing removes the luck of the sample that both models
+    share, so the interval of a difference is much narrower than each model's own.
+
+    Args:
+        y (array-like): True labels, 0 or 1.
+        a, b (array-like): The scores of the two models on the same rows.
+        groups (array-like): The patient of each row.
+        n_boot (int): Number of resamples.
+        seed (int): Seed of the draws.
+        top (float): Share of the riskiest rows for the recall in the top 10%.
+
+    Returns:
+        pandas.DataFrame: One row per metric (`pr_auc`, `roc_auc`, `recall_top10`):
+        the difference a - b on the rows given, and the 2.5% and 97.5% percentiles of
+        the resampled differences.
+    """
+    y, a, b = np.asarray(y), np.asarray(a), np.asarray(b)
+    rows = pd.Series(np.arange(len(y))).groupby(np.asarray(groups)).agg(list)
+    patients = [np.asarray(r) for r in rows]
+    rng = np.random.default_rng(seed)
+
+    def three(idx, s):
+        k = int(np.ceil(top * len(idx)))
+        called = np.argsort(-s[idx], kind="stable")[:k]
+        return np.array(
+            [
+                metrics.average_precision_score(y[idx], s[idx]),
+                metrics.roc_auc_score(y[idx], s[idx]),
+                y[idx][called].sum() / y[idx].sum(),
+            ]
+        )
+
+    every = np.arange(len(y))
+    observed = three(every, a) - three(every, b)
+    diffs = []
+    for _ in range(n_boot):
+        idx = np.concatenate(
+            [patients[i] for i in rng.integers(len(patients), size=len(patients))]
+        )
+        diffs.append(three(idx, a) - three(idx, b))
+    low, high = np.percentile(np.array(diffs), [2.5, 97.5], axis=0)
+    return pd.DataFrame(
+        {"difference": observed, "low": low, "high": high},
+        index=["pr_auc", "roc_auc", "recall_top10"],
+    )
+
+
 def cv_summary(cv):
     """Fold-by-fold scores summarised as "mean ± standard deviation", best first.
 

@@ -262,6 +262,21 @@ def select(table, X, min_votes, numeric=NUMERIC):
     return [f for f in kept if f not in dropped]
 
 
+def cached_vote(cache):
+    """`vote`, memoised on disk in the folder `cache` (None: no cache).
+
+    The vote depends only on the rows and the method settings, not on the model that
+    follows it, so a hyperparameter search that refits the same fold many times can
+    reuse it (D-039). The key is a hash of the rows themselves, so a different fold or
+    split never reads another one's vote.
+    """
+    if cache is None:
+        return vote
+    from joblib import Memory
+
+    return Memory(cache, verbose=0).cache(vote)
+
+
 class SelectedPreprocessor(TransformerMixin, BaseEstimator):
     """The preprocessing of the model, on the variables chosen by the consensus.
 
@@ -273,10 +288,15 @@ class SelectedPreprocessor(TransformerMixin, BaseEstimator):
     and calibration fit, never on rows that are scored (D-014).
 
     Args:
-        kind (str): "linear", "onehot" or "ordinal", as in `make_preprocessor`.
+        kind (str): "linear", "onehot" or "ordinal", as in `make_preprocessor`, or
+            "none": the kept columns as they are, for the models that read the
+            categories natively (CatBoost, EBM). With "ordinal" the coded categories
+            get the pandas `category` dtype, for `HistGradientBoostingClassifier(
+            categorical_features="from_dtype")`.
         min_votes (int): The votes a variable needs to stay (4 methods vote).
         numeric, categorical (list[str]): The feature columns by type.
         keep (int): Survivors of the elimination and forest cut (`KEEP`).
+        cache (str, optional): A folder where the votes are memoised (`cached_vote`).
 
     Attributes:
         kept_ (list[str]): The variables kept, learned in `fit`.
@@ -290,16 +310,24 @@ class SelectedPreprocessor(TransformerMixin, BaseEstimator):
         numeric=NUMERIC,
         categorical=CATEGORICAL,
         keep=KEEP,
+        cache=None,
     ):
         self.kind = kind
         self.min_votes = min_votes
         self.numeric = numeric
         self.categorical = categorical
         self.keep = keep
+        self.cache = cache
 
     def fit(self, X, y):
-        self.votes_ = vote(X, y, self.numeric, self.categorical, self.keep)
+        X = X[self.numeric + self.categorical]
+        self.votes_ = cached_vote(self.cache)(
+            X, np.asarray(y), self.numeric, self.categorical, self.keep
+        )
         self.kept_ = select(self.votes_, X, self.min_votes, self.numeric)
+        if self.kind == "none":
+            self.prep_ = None
+            return self
         numeric = [f for f in self.numeric if f in self.kept_]
         categorical = [f for f in self.categorical if f in self.kept_]
         levels = ("gender",) if "gender" in self.kept_ else ()
@@ -309,7 +337,15 @@ class SelectedPreprocessor(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X):
-        return self.prep_.transform(X[self.kept_])
+        if self.prep_ is None:
+            return X[self.kept_]
+        out = self.prep_.transform(X[self.kept_])
+        if self.kind == "ordinal":
+            categorical = [f for f in self.categorical if f in self.kept_]
+            out = out.astype({f: "category" for f in categorical})
+        return out
 
     def get_feature_names_out(self, input_features=None):
+        if self.prep_ is None:
+            return np.asarray(self.kept_, dtype=object)
         return self.prep_.get_feature_names_out()
