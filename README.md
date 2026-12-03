@@ -40,7 +40,7 @@ patients, held out from every fit and choice; decision log D-039):
 - **Uncertainty:** PR-AUC 0.253, 95% interval by patient 0.229 to 0.281; +0.107 over LACE (0.089 to 0.128).
 - **Calibrated:** mean estimated risk 11.5% against 11.4% observed; every risk decile within 1.6 pp.
 - **Tiers by capacity:** High = riskiest 10% of discharges (29.0% of them are readmitted, 27% of all readmissions); High + Medium = 30% of discharges, 53% of readmissions.
-- **19 of 37 features:** a vote of four feature-selection methods, run again inside every fit, keeps 19 features (D-038); the same recipe on all 37 features scores 0.249 on the same test patients.
+- **19 of 37 features:** a vote of four feature-selection methods, run again inside every fit, keeps 19 features (D-038); the same recipe on all 37 features scores 0.249 on the same test patients. Over 25 grouped folds of train + validation (`DC_Models/08_repeated_cv_v1_vs_v2`) the two recipes are equivalent: PR-AUC +0.001 (−0.002 to +0.004), readmissions reached with 10% capacity +0.4 per 1,491 calls (−8 to +9). The gain is a simpler model, not a better ranking.
 - **Quality gate** fixed before the test was opened: passed on all four lines.
 - **Fairness:** calibration holds within 0.7 pp in every race, age and gender group with 500+ test discharges; the High tier reaches 18% (80 and over) to 41% (under 50) of each group's readmissions.
 - **Earlier model (v1, D-032):** test PR-AUC 0.238 on a 60/20/20 split whose test set had been opened twice; the whole model selection was therefore run again, blind, on a new 70/15/15 split (D-039). The two test sets hold different patients, so the numbers are not a like-for-like comparison.

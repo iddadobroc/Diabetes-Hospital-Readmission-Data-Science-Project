@@ -395,6 +395,16 @@ All figures below refer to the raw `diabetic_data.csv` (101,766 encounters, 71,5
   - For information only (decided before, nothing chosen after): XGBoost on all 37 features, same rows, PR-AUC 0.249; paired difference of the final model +0.004 (−0.002..+0.009), ROC-AUC +0.001 (−0.003..+0.005), recall in the top 10% +0.007 (−0.005..+0.018). The test agrees with validation: the selection costs nothing and uses half the variables.
   - Fairness on test: High-tier recall 0.27 (Caucasian), 0.29 (African American); by age from 0.18 (80+) to 0.41 (under 50); 0.25 women, 0.29 men; mean risk within 0.7 pp of the observed rate for every group of at least 2,000 encounters. The 80+ group is reached least, as in v1.
   - The v1 numbers (test PR-AUC 0.238, D-032) were measured on other patients and other rows, so the two are not a like-for-like comparison; the honest summary of v2 is "about 0.25, interval 0.23 to 0.28".
+- **Evidence (2026-12-03), after the decision, information only: repeated grouped CV of the v1 and v2 recipes** (`DC_Models/08_repeated_cv_v1_vs_v2`, notebook committed before the run, `cb419db`; folds in `reports/repeated_cv_v1_vs_v2.csv`). The test set showed v2 ahead of the v1 recipe refitted on the same rows by 12 readmissions (442 against 430), one sample of patients. To see whether that holds, both frozen recipes (v1: `FINAL_PARAMS_V1` on all 37 features; v2: `build_pipeline()`), each on one thread, were scored on train + validation only (84,441 encounters, the test deleted) with 5 repetitions of a grouped, stratified 5-fold CV: 25 paired comparisons. Interval: corrected repeated k-fold t-test (Nadeau and Bengio 2003).
+
+  | v2 − v1 | Mean difference | Folds v2 ahead (of 25) | Corrected 95% interval |
+  |---|---:|---:|---|
+  | PR-AUC | +0.0013 | 17 | −0.0015 to +0.0040 |
+  | ROC-AUC | +0.0018 | 21 | −0.0005 to +0.0041 |
+  | Recall in the top 10% | +0.0002 | 11 (2 tied) | −0.0049 to +0.0053 |
+  | Readmissions reached, scaled to the test set (1,491 calls) | +0.4 | 11 (2 tied) | −8 to +9 |
+
+  Means: v1 PR-AUC 0.2283 ± 0.0080, v2 0.2295 ± 0.0083. **The two recipes are equivalent**: the +12 of the test set was mostly the luck of that sample. This confirms the reading of step 5 (not inferior, not shown better): what v2 gains is a model on 19 variables instead of 37 with the same ranking. No decision changes.
 - **Update (2026-12-03), status Accepted:** the recipe passed the gate on a test set opened once; it replaces the v1 model of D-032 in `train.py` and the pipeline of D-033. D-038 is accepted through this entry.
 
 ## Research directions
