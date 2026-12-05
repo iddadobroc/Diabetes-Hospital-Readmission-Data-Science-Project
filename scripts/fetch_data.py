@@ -1,6 +1,6 @@
 """Download the UCI Diabetes 130-US hospitals dataset into data/ and verify it.
 
-The CSV files are not in the repository (CLAUDE.md, .gitignore). The GitHub pipeline
+The CSV files are not in the repository (.gitignore). The GitHub pipeline
 runs this script to get exactly the files the project was built on: the SHA-256 of
 each file is checked against the copies used for every number in the decision log.
 
