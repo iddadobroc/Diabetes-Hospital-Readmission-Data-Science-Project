@@ -1,13 +1,9 @@
 # Diabetes Hospital Readmission: which patients to follow up first
 
-NOVA IMS, Enterprise Data Science Bootcamp 2026, group project **EDSB26_G19**.
+NOVA IMS, Enterprise Data Science Bootcamp 2026, group project.
 
-| Student | Number |
-|---|---|
-| Davide Corbo | 20251702 |
-| Luis Alcaide | 20251865 |
-| Carlota Camarate | 20251901 |
-| Libi Goren | 20250932 |
+
+Davide Corbo | Luis Alcaide | Carlota Camarate | Libi Goren 
 
 ### ▶ Live demo: [huggingface.co/spaces/davidecorbo/diabetes-readmission-app](https://huggingface.co/spaces/davidecorbo/diabetes-readmission-app)
 
@@ -19,8 +15,9 @@ At discharge, the Director of Care Quality of a hospital network must decide whi
 diabetic patients get extra follow-up, with capacity for only some of them. We estimate,
 for every discharge, the risk of an inpatient readmission within 30 days
 (`readmitted == "<30"`) and rank the discharges so that the follow-up capacity goes to
-the riskiest ones. Data: UCI Diabetes 130-US Hospitals, 1999-2008 (101,766 encounters,
-71,518 patients).
+the riskiest ones. 
+
+Data: UCI Diabetes 130-US Hospitals, 1999-2008 (101,766 encounters, 71,518 patients).
 
 **Answer.** Following up the riskiest 10% of discharges reaches **442 of 1,698
 readmissions** on test patients the model never saw: **161 more than the LACE clinical
@@ -42,9 +39,9 @@ patients, held out from every fit and choice):
 - **Calibrated:** mean estimated risk 11.5% against 11.4% observed; every risk decile within 1.6 pp.
 - **Tiers by capacity:** High = riskiest 10% of discharges (29% of them are readmitted, 27% of all readmissions); High + Medium = 30% of discharges, 53% of readmissions.
 - **Fairness:** calibration holds within 0.7 pp in every race, age and gender group with 500+ test discharges.
-- **Limits:** the model ranks risk, it does not prove that follow-up prevents readmissions; 1999-2008 US data; readmissions outside the network are recorded as "no". See the [model card](docs/model_card.md).
+- **Limits:** the model ranks risk, it does not prove that follow-up prevents readmissions. See the [model card](docs/model_card.md).
 
-Figures (IBCS notation): [reports/figures/](reports/figures/).
+Figures: [reports/figures/](reports/figures/).
 
 ## What we did
 
@@ -113,8 +110,8 @@ stored as the GitHub secret `HF_TOKEN`.
 ## Responsible use
 
 - **The model** is an educational prototype, not a medical device: it ranks risk for
-  follow-up with a clinician reviewing every list, and must not be used to deny care.
-- **AI assistants:** Claude Code (Anthropic) helped write and review code and documentation.
+  follow-up with a clinician reviewing every list.
+- **AI assistants:** Claude Code helped write and review code and documentation.
   Every number in the slides and the app comes from the code of this repository and its
   output files (`reports/final_test_metrics.json`); every choice is recorded in the
   decision log, and the team reviewed and is accountable for all of it.
