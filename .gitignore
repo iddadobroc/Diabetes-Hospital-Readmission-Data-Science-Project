@@ -5,8 +5,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Data: downloaded by scripts/fetch_data.py, never committed
-data/*
-!data/.gitkeep
+data/
 
 # Profiling reports: only the clean profile is committed
 reports/*.html
