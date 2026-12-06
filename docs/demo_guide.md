@@ -42,12 +42,13 @@ The page opens with a typical patient already scored.
 | Medications given during the stay | `num_medications` | All drugs, not only diabetes drugs |
 | Lab procedures | `num_lab_procedures` | |
 | Number of diagnoses recorded | `number_diagnoses` | |
-| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing). Not used by the model: it does not change the risk |
+| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing). Not used by the model: it does not change the risk, so the field is folded away as "HbA1c result: not used by this model" |
 | Insulin at discharge | `insulin` | `Up` or `Down` also sets "medication changed", a column the model does not use |
 
 Every other column of the data (race, payer, the other drugs, secondary diagnoses...)
 takes its typical value: the most frequent value (the median for counts) of the
-discharges the model was fitted on (train + validation patients).
+discharges the model was fitted on (train + validation patients). The ones the model
+uses are listed under the form, in **Values the form does not ask for**.
 
 The model uses 19 of the 37 prepared features, chosen by a feature-selection vote
 (decision log D-038, D-039; the list is in the [data dictionary](data_dictionary.md)).
@@ -55,16 +56,21 @@ The others, such as the HbA1c and glucose tests, race, gender and the diabetes d
 other than metformin and insulin, are accepted but do not change the risk: their
 contribution to the reasons is always 0.
 
-**Step 2: click "Estimate the risk"**, or click one of the three examples under the
-form (low, medium, high risk), which fill the form; then click the button.
+**Step 2: click "Estimate the risk"**, or click one of the three **Try an example**
+buttons at the top of the form (Low risk, Medium risk, High risk), which fill the form
+and score it at once.
 
-**Step 3: read the answer** on the right, from top to bottom:
+**Step 3: read the answer card** on the right, from top to bottom. The card shows only
+what is specific to this discharge; the limits that are the same for every patient are
+in the warning at the top of every tab and in the About tab.
 
-1. **The risk**, e.g. "7.5% risk of readmission within 30 days", next to the average
-   discharge (11.4%). The risk is calibrated: of 100 patients with 7.5%, about 7 or 8
-   come back within 30 days. Risks above 60% are shown as "over 60%", because the data
-   cannot support a near-certainty there.
-2. **The tier** and **the suggested follow-up**:
+1. **The risk**, e.g. "7.5% risk of readmission within 30 days, 0.7x the average", and a
+   bar from 0% to 60% with a mark at the average discharge (11.4%). The risk is
+   calibrated: of 100 patients with 7.5%, about 7 or 8 come back within 30 days. Risks
+   above 60% are shown as "over 60%", because the data cannot support a near-certainty
+   there.
+2. **The tier** (the badge; hover it for its definition), the share of the test patients
+   of that tier who came back within 30 days, and **the suggested follow-up**:
 
    | Tier | Who | Example follow-up |
    |---|---|---|
@@ -74,9 +80,16 @@ form (low, medium, high risk), which fill the form; then click the button.
 
    The tiers come from the capacity of the hospital, not from a fixed risk threshold;
    the actions are an example protocol, to be set by the care team.
-3. **The chart** (IBCS notation). The top bars compare this discharge with the average.
-   The lower bars are the **reasons**: the 8 features that moved this patient's score
-   the most. Red raises the risk, green lowers it; the numbers are TreeSHAP
+3. **Main reasons**: the 3 features that moved this patient's score the most, each
+   marked "raises the risk" or "lowers the risk".
+4. **Worth a second look**, only for some patients: follow-up checks shown when one of
+   the 3 main reasons raises the risk on the same topic (earlier stays, emergency
+   visits, discharge destination, insulin change, days in hospital, medications,
+   diagnoses). "How are these chosen?" opens the rule. They are checks for the
+   follow-up call, not treatment advice.
+5. **The chart** (IBCS notation), under the card: the **reasons** only, the 8 features
+   that moved this patient's score the most; the headline names the largest, e.g.
+   "Inpatient stays, previous year (4) raises the risk of this discharge the most". Red raises the risk, green lowers it; the numbers are TreeSHAP
    contributions in log-odds (+0.26 is a stronger push than +0.06). They show what the
    model associates with readmission in the data, not causes: they do not say what
    would lower the risk.
@@ -116,7 +129,9 @@ encounters of the training patients, so no row is a real encounter:
 **Step 3: click "Build the call list".** The app shows:
 
 1. **A summary**: how many discharges were scored, how many were left out (death or
-   hospice discharges are out of scope), and the size of the call list.
+   hospice discharges are out of scope), the size of the call list and the share of the
+   file's readmissions it reaches. The Tier column uses the model's fixed cut-offs, so
+   it does not change with the capacity.
 2. **A chart**: readmissions reached by calling the riskiest patients ("Model ranking")
    against calling the same number of patients at random ("Random order"), and the
    difference (ΔRandom).
@@ -186,8 +201,9 @@ the Space reads the published version from Hugging Face. To rebuild the example 
 
 1. **The question** (30 s), About tab: limited follow-up capacity at discharge; the app
    ranks risk, it does not decide.
-2. **One patient** (90 s), Patient tab: the "low risk" example, then the "high risk"
-   example. Read the risk against the average, the tier, the reasons. Say that the
+2. **One patient** (90 s), Patient tab: the "Low risk" example button, then "High
+   risk". Read the card from top to bottom: risk against the average, tier, follow-up,
+   reasons, and the "Worth a second look" checks. Say that the
    reasons are associations, not causes.
 3. **The worklist** (90 s), Worklist tab, no upload, 10% capacity: of the 2,000 test
    discharges, the list reaches clearly more readmissions than calling at random. Then

@@ -12,12 +12,16 @@ the notebooks (`features.py`, `scoring.py`, copied next to this file by the pipe
 4. **About**: intended use, uses it must not have, data and limits.
 
 Charts follow the IBCS standards: a message first, a three-line title, no gauges or
-traffic lights, red for what raises the risk, green for what lowers it.
+traffic lights, red for what raises the risk, green for what lowers it. The answer card
+above the chart (`design.py`, v2) is not a chart: it writes the tier name next to its
+colour (the colour is never the only signal) and draws the risk on a plain 0-60% bar
+with a mark for the average discharge.
 
 Run locally (after `python train.py`): `python space/app.py`, then open
 http://127.0.0.1:7860.
 """
 
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -42,8 +46,9 @@ try:  # Hugging Face ZeroGPU runtime; absent when the app runs locally
 except ImportError:
     spaces = None
 
+import design  # noqa: E402
 import ibcs  # noqa: E402
-from features import DEATH_OR_HOSPICE, FEATURES  # noqa: E402
+from features import DEATH_OR_HOSPICE, FEATURES, KEPT_MEDICATIONS, icd9_group  # noqa: E402
 from scoring import (  # noqa: E402
     assign_tiers,
     contributions,
@@ -122,6 +127,35 @@ TIERS = {
     ),
     "Low": ("the other 70% of discharges", "Standard discharge instructions."),
 }
+
+
+def tier_observed_rate(tier):
+    """Share of the test discharges of ONE tier that were readmitted within 30 days.
+
+    The "tiers" rows of metrics.json are cumulative: "High" = discharges above the
+    High cut-off (riskiest 10%), "Medium" = above the Medium cut-off (riskiest 30%,
+    so High + Medium together), "All encounters" = everyone. The rate of a single
+    tier is the readmissions between two cut-offs over the discharges between them,
+    e.g. Medium alone = (top 30% - top 10%).
+
+    Args:
+        tier (str): "High", "Medium" or "Low".
+
+    Returns:
+        float or None: The observed rate of that tier only (None if not available).
+    """
+    rows = METRICS.get("tiers", {})
+    prev_share = prev_readmitted = 0.0
+    for name, key in [("High", "High"), ("Medium", "Medium"), ("Low", "All encounters")]:
+        if key not in rows:
+            return None
+        share = rows[key]["share_flagged"]
+        readmitted = share * rows[key]["observed_rate"]
+        if name == tier:
+            return (readmitted - prev_readmitted) / (share - prev_share) if share > prev_share else None
+        prev_share, prev_readmitted = share, readmitted
+    return None
+
 
 READABLE = {
     "number_inpatient": "Inpatient stays, previous year",
@@ -224,6 +258,98 @@ def form_row(age, discharge, source, days, inpatient, emergency, outpatient, med
     }])
 
 
+# The variables the published model really uses (feature selection, D-038): the others
+# are accepted as input but do not change the risk. Older models: all of FEATURES.
+MODEL_FEATURES = set(CONFIG.get("model_features", FEATURES))
+
+
+def assumed_values():
+    """The inputs the model uses that the form does not ask for, in plain words.
+
+    `prepare_discharges` gives each of them its typical value (most frequent value, or
+    median for counts, on the fitting rows). Only inputs that feed a variable of the
+    model (`MODEL_FEATURES`) are listed. Payer codes have no lookup table, so the code is
+    shown as it is (project guide); diagnosis codes get their Strack group.
+
+    Returns:
+        str: One line, e.g. "Payer code: MC; Procedures: 1; ...; Metformin: No".
+    """
+    parts = []
+    for key, feature, label in [
+        ("race", "race", "Race"), ("gender", "gender", "Gender"),
+        ("payer_code", "payer_code", "Payer code"), ("num_procedures", "num_procedures", "Procedures"),
+        ("max_glu_serum", "max_glu_serum", "Glucose serum test"),
+    ]:
+        if key in TYPICAL and feature in MODEL_FEATURES:
+            value = TYPICAL[key]
+            if key == "max_glu_serum" and value == "None":
+                value = "None (not measured)"
+            parts.append(f"{label}: {value}")
+    for key, label in [("diag_2", "Secondary diagnosis"), ("diag_3", "Third diagnosis")]:
+        if key in TYPICAL and f"{key}_group" in MODEL_FEATURES:
+            parts.append(f"{label}: ICD-9 {TYPICAL[key]} ({icd9_group(TYPICAL[key])})")
+    meds = [m for m in KEPT_MEDICATIONS if m != "insulin" and m in TYPICAL and m in MODEL_FEATURES]
+    values = sorted({str(TYPICAL[m]) for m in meds})
+    if len(meds) > 3 and len(values) == 1:
+        parts.append(f"{len(meds)} other diabetes medicines: {values[0]}")
+    else:
+        parts += [f"{m.capitalize()}: {TYPICAL[m]}" for m in meds]
+    return "; ".join(parts)
+
+
+def unused_inputs_note():
+    """One sentence on the data columns the model does not use (empty if it uses all)."""
+    if MODEL_FEATURES >= set(FEATURES):
+        return ""
+    return (
+        "The model does not use the other columns of the data (for example race, gender, "
+        "the HbA1c and glucose tests, and the diabetes drugs other than metformin and "
+        "insulin): they are accepted but do not change the risk (feature selection, "
+        "decision log D-038)."
+    )
+
+
+def follow_up_checks(reasons, row):
+    """Follow-up checks worth a second look, from the model's own main reasons.
+
+    A check is shown only when one of the 3 largest TreeSHAP reasons of THIS discharge
+    raises the risk on the same topic, and the value is above the typical one (median
+    of the fitting rows, `config.json`). So the checks are selective and never
+    contradict the reasons. They are follow-up items, not treatment advice.
+
+    Args:
+        reasons (pandas.Series): Feature -> contribution, largest first.
+        row (pandas.Series): The prepared discharge.
+
+    Returns:
+        list of (str, str): Bold text and plain text of each check.
+    """
+    up = {f for f, v in reasons[:3].items() if v > 0}
+    raises = lambda *features: bool(up.intersection(features))  # noqa: E731
+    typical = lambda col: int(TYPICAL.get(col, 0))  # noqa: E731
+    checks = []
+    inpatient, emergency = int(row["number_inpatient"]), int(row["number_emergency"])
+    if inpatient >= 1 and raises("number_inpatient", "n_visits_last_year"):
+        checks.append((f"{inpatient} inpatient stay{'s' if inpatient > 1 else ''} in the previous year.",
+                       " In this model, earlier stays raise the risk the most."))
+    if emergency >= 1 and raises("number_emergency", "n_visits_last_year"):
+        checks.append((f"{emergency} emergency visit{'s' if emergency > 1 else ''} in the previous year.", ""))
+    if int(row["discharge_disposition_id"]) != 1 and raises("discharge_disposition_desc"):
+        checks.append((f"Discharge to {value_of('discharge_disposition_desc', row)}.",
+                       " At the follow-up call, confirm that the planned services started."))
+    if str(row["insulin"]) in ("Up", "Down") and raises("insulin", "change", "n_meds_changed"):
+        checks.append(("Insulin dose changed during the stay.",
+                       " Include it in the follow-up medication check."))
+    for col, text, extra in [
+        ("time_in_hospital", "days in hospital", ""),
+        ("num_medications", "medications during the stay", " Include them in the follow-up medication check."),
+        ("number_diagnoses", "diagnoses recorded", ""),
+    ]:
+        if int(row[col]) > typical(col) and raises(col):
+            checks.append((f"{int(row[col])} {text} (typical: {typical(col)}).", extra))
+    return checks
+
+
 def risk_text(risk, decimals=1):
     """The risk as text, capped at MAX_SHOWN ("over 60%")."""
     if risk > MAX_SHOWN:
@@ -235,7 +361,7 @@ def value_of(feature, row):
     """The value of one feature of a prepared discharge, as short text."""
     value = row[feature]
     if feature == "age_band_order":
-        return f"{10 * int(value)}-{10 * int(value) + 9} years"
+        return f"[{10 * int(value)}-{10 * (int(value) + 1)})"
     if isinstance(value, (int, np.integer, float, np.floating)):
         return f"{int(value)}"
     text = str(value)
@@ -248,43 +374,40 @@ def value_of(feature, row):
 
 
 def patient_chart(risk, reasons, row):
-    """The IBCS page of one patient: risk against the average, and the reasons."""
-    fig = plt.figure(figsize=(8.6, 6.4))
-    grid = fig.add_gridspec(2, 1, height_ratios=[1, 3.2], hspace=0.35)
-    ax1, ax2 = fig.add_subplot(grid[0]), fig.add_subplot(grid[1])
-    shown = min(risk, MAX_SHOWN)
-    ibcs.bars_h(ax1, ["This discharge", "Average discharge"],
-                [100 * shown, 100 * BASE_RATE], decimals=1, unit="%", highlight=0,
-                width=0.5, xmax=max(100 * shown, 100 * BASE_RATE) * 1.3,
-                texts=[risk_text(risk), risk_text(BASE_RATE)])
+    """The IBCS page of one patient: the reasons behind the risk.
+
+    The risk against the average is in the answer card above the chart (design.py), so
+    the chart shows only what the card cannot: the size and direction of the 8 largest
+    TreeSHAP effects. The message names the largest one.
+    """
+    fig, ax = plt.subplots(figsize=(8.6, 4.8))
     labels = [f"{READABLE.get(f, f)}: {value_of(f, row)}" for f in reasons.index]
     values = reasons.to_numpy()
     y = np.arange(len(values))
     for i, v in enumerate(values):
-        ax2.barh(y[i], v, height=0.6, color=ibcs.BAD if v > 0 else ibcs.GOOD)
-        ax2.text(v, y[i], (" " if v > 0 else "") + ibcs.fmt_number(v, 2, sign=True)
-                 + ("" if v > 0 else " "), va="center",
-                 ha="left" if v > 0 else "right", fontsize=9)
-    ax2.axvline(0, color=ibcs.AC, linewidth=1.2)
+        ax.barh(y[i], v, height=0.6, color=ibcs.BAD if v > 0 else ibcs.GOOD)
+        ax.text(v, y[i], (" " if v > 0 else "") + ibcs.fmt_number(v, 2, sign=True)
+                + ("" if v > 0 else " "), va="center",
+                ha="left" if v > 0 else "right", fontsize=9)
+    ax.axvline(0, color=ibcs.AC, linewidth=1.2)
     span = np.abs(values).max() * 1.5
-    ax2.set_xlim(-span, span)
-    ax2.set_yticks(y, labels)
-    ax2.invert_yaxis()
-    ax2.set_xticks([])
-    ibcs.clean_axes(ax2)
-    ax2.set_title("Why: effect of each feature on the risk score (red raises it, green lowers it)",
-                  fontsize=9, loc="left", color=ibcs.MUTED)
-    ratio = shown / BASE_RATE
+    ax.set_xlim(-span, span)
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.set_xticks([])
+    ibcs.clean_axes(ax)
+    ax.set_title("Red raises the risk, green lowers it", fontsize=9, loc="left", color=ibcs.MUTED)
+    top, effect = reasons.index[0], reasons.iloc[0]
     ibcs.page(
         fig,
-        f"This discharge has a {risk_text(risk, 0)} risk of readmission within 30 days, "
-        f"{'over ' if risk > MAX_SHOWN else ''}{ratio:.1f} times the average discharge",
+        f"{READABLE.get(top, top)} ({value_of(top, row)}) {'raises' if effect > 0 else 'lowers'} "
+        f"the risk of this discharge the most",
         "One discharge, scored by the published model",
-        "Risk of readmission < 30 days", "in %, and effect of each feature in log-odds",
-        f"Model {VERSION}; average = test discharges 1999..2008",
+        "Effect of each feature on the risk score", "in log-odds, the 8 largest",
+        f"Model {VERSION}; risk {risk_text(risk)}",
     )
     ibcs.footnote(fig, "Effects are TreeSHAP contributions to the model's score: "
-                       "associations in the data, not causes. The 8 largest are shown.")
+                       "associations in the data, not causes.")
     return fig
 
 
@@ -298,13 +421,12 @@ def score_patient(*answers):
     effect = contributions(inner_pipeline(MODEL), X, FEATURES).drop(columns="bias").iloc[0]
     reasons = effect.reindex(effect.abs().sort_values(ascending=False).index)[:8]
     who, action = TIERS[tier]
-    answer = (
-        f"## {risk_text(risk)} risk of readmission within 30 days\n"
-        f"Average discharge: {100 * BASE_RATE:.1f}%. **{tier} tier**: {who}.\n\n"
-        f"**Suggested follow-up:** {action}\n\n"
-        f"<small>The tier comes from the hospital's capacity (10% High, 20% Medium), "
-        f"not from a fixed risk threshold. The follow-up actions are an example "
-        f"protocol, to be set by the care team.</small>"
+    row = prepared.iloc[0]
+    drivers = [(f"{READABLE.get(f, f)}: {value_of(f, row)}", bool(v > 0)) for f, v in reasons[:3].items()]
+    answer = design.result_card(
+        risk_text(risk), tier, who, action, min(risk, MAX_SHOWN) / BASE_RATE, BASE_RATE,
+        min(risk, MAX_SHOWN), tier_observed_rate(tier), drivers,
+        capped=risk > MAX_SHOWN, max_shown=MAX_SHOWN, checks=follow_up_checks(reasons, row),
     )
     return answer, patient_chart(risk, reasons, prepared.iloc[0])
 
@@ -400,7 +522,12 @@ def build_worklist(file, capacity):
     note = (
         f"**{n} discharges** scored"
         + (f" ({int(out_of_scope.sum())} ending in death or hospice left out)" if out_of_scope.any() else "")
-        + f". Call list: the **{k}** with the highest risk ({capacity:.0f}% capacity)."
+        + f". Call list: the **{k}** with the highest risk ({capacity:.0f}% capacity"
+        + (f"; {k} of {n} = {100 * k / n:.0f}% after rounding up" if round(100 * k / n) != round(capacity) else "")
+        + f"), reaching **{100 * reached / max(outcome.sum() if observed else risk.sum(), 1e-9):.0f}%** "
+        f"of the {'readmissions in the file' if observed else 'expected readmissions'}. The Tier "
+        "column does not depend on the capacity: it uses the model's fixed cut-offs (set so that "
+        "10% / 20% of past discharges fall in High / Medium), so its shares in this file can differ."
     )
     return note, worklist_chart(n, k, float(reached), float(random_reached), observed), table
 
@@ -459,6 +586,22 @@ every list. Teaching and demonstration.
 care; decisions without human review; real patients' data (this is a prototype trained
 on 1999-2008 US data); claiming that follow-up prevents readmissions (the model ranks
 risk, it does not measure the effect of an intervention).
+
+**What the score cannot say.** It does not decide whether to release or keep a
+patient, and it cannot say which treatment to change or which symptoms to watch: the
+data shows which recorded factors are linked to coming back within 30 days, nothing
+more. Use it to plan follow-up, with a clinician making every call.
+
+**Reading the patient card.** The tier badge names the tier (hover it for its
+definition). The bar runs from 0% to {100 * MAX_SHOWN:.0f}%, the highest risk shown as a number,
+with a mark at the average discharge. The tier line gives the share of the test
+patients of that tier who came back within 30 days. The suggested follow-up is an
+example protocol, to be set by the care team. "Worth a second look" appears only when
+one of the 3 main reasons of the discharge raises the risk on the same topic (prior
+stays, emergency visits, discharge destination, insulin change, days in hospital,
+medications, diagnoses); these are follow-up checks, not treatment
+advice. Inputs the form does not ask for take their typical value (listed under the
+form).
 
 **Data.** UCI Diabetes 130-US hospitals, 1999-2008 (Strack et al. 2014): 101,766
 encounters of 71,518 patients. Encounters ending in death or hospice are excluded
@@ -674,17 +817,28 @@ APP_JS = (
 """
 )
 
+# The three example discharges of the form: the same as the Original's examples table
+EXAMPLE_PATIENTS = {
+    "Low risk": ["[50-60)", "Discharged to home", "Physician Referral", 2, 0, 0, 0, 10,
+                 30, 5, list(DIAGNOSIS)[5], "Norm", "No", "Orthopedics-Reconstructive"],
+    "Medium risk": ["[70-80)", "Discharged/transferred to home with home health service",
+                    "Emergency Room", 5, 1, 0, 1, 18, 50, 9, list(DIAGNOSIS)[0], "None",
+                    "Steady", "InternalMedicine"],
+    "High risk": ["[70-80)", "Discharged/transferred to SNF", "Emergency Room", 8, 4, 2,
+                  1, 25, 60, 9, list(DIAGNOSIS)[0], ">8", "Up", "InternalMedicine"],
+}
+
 # --- The page ------------------------------------------------------------------------
 
 with gr.Blocks(title="Readmission risk at discharge") as demo:
-    gr.Markdown(
-        "# Readmission risk at discharge\n"
-        "Which diabetic patients should be followed up first after discharge? "
-        f"Model {VERSION}. Educational prototype, not a medical device."
-    )
+    gr.HTML(design.hero(VERSION))
     with gr.Tab("Patient at discharge"):
         with gr.Row():
             with gr.Column(scale=2):
+                with gr.Row(equal_height=True):
+                    gr.Markdown("**Try an example:**", elem_classes="try-label")
+                    example_buttons = [gr.Button(name, size="sm", variant="secondary", min_width=90)
+                                       for name in EXAMPLE_PATIENTS]
                 gr.Markdown("<small>Hover over (or tap) the <b>i</b> next to a field "
                             "to see what it means and what its values mean.</small>")
                 age = gr.Dropdown(AGE_BANDS, value=TYPICAL["age"], label="Age band",
@@ -719,31 +873,34 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
                 diagnoses = gr.Slider(1, 16, value=8, step=1,
                                       label="Number of diagnoses recorded",
                                       elem_id="help-diagnoses")
-                a1c = gr.Radio(["None", "Norm", ">7", ">8"], value="None",
-                               label="HbA1c result (None = not measured)",
-                               elem_id="help-a1c")
+                a1c_used = "A1Cresult" in MODEL_FEATURES
+                with (contextlib.nullcontext() if a1c_used
+                      else gr.Accordion("HbA1c result: not used by this model", open=False)):
+                    a1c = gr.Radio(["None", "Norm", ">7", ">8"], value="None",
+                                   label="HbA1c result (None = not measured)"
+                                   + ("" if a1c_used else ": does not change the risk"),
+                                   elem_id="help-a1c")
                 insulin = gr.Radio(["No", "Steady", "Up", "Down"], value="No",
                                    label="Insulin at discharge", elem_id="help-insulin")
                 go = gr.Button("Estimate the risk", variant="primary")
+                with gr.Accordion("Values the form does not ask for", open=False):
+                    gr.Markdown(
+                        "The model also uses these inputs. The form does not ask for them, so "
+                        "every patient gets their typical value (most frequent, or median for "
+                        "counts, in the training data):\n\n"
+                        + "\n".join(f"- {part}" for part in assumed_values().split("; "))
+                        + (f"\n\n{unused_inputs_note()}" if unused_inputs_note() else "")
+                    )
             with gr.Column(scale=3):
-                answer = gr.Markdown()
+                answer = gr.HTML()
                 # No Gradio label: its badge would cover the title of the IBCS page
                 chart = gr.Plot(label="Risk and reasons", show_label=False)
         inputs = [age, discharge, source, days, inpatient, emergency, outpatient, meds,
                   labs, diagnoses, diagnosis, a1c, insulin, specialty]
-        gr.Examples(
-            examples=[
-                ["[50-60)", "Discharged to home", "Physician Referral", 2, 0, 0, 0, 10,
-                 30, 5, list(DIAGNOSIS)[5], "Norm", "No", "Orthopedics-Reconstructive"],
-                ["[70-80)", "Discharged/transferred to home with home health service",
-                 "Emergency Room", 5, 1, 0, 1, 18, 50, 9, list(DIAGNOSIS)[0], "None",
-                 "Steady", "InternalMedicine"],
-                ["[70-80)", "Discharged/transferred to SNF", "Emergency Room", 8, 4, 2,
-                 1, 25, 60, 9, list(DIAGNOSIS)[0], ">8", "Up", "InternalMedicine"],
-            ],
-            inputs=inputs,
-            label="Examples: low, medium and high risk",
-        )
+        for button, row in zip(example_buttons, EXAMPLE_PATIENTS.values()):
+            # Fill the form with the example, then score it (the same as pressing the button)
+            button.click(lambda r=row: list(r), None, inputs).then(
+                score_patient, inputs, [answer, chart])
         gr.Markdown(f"<small>{FOOTNOTE}</small>")
         go.click(score_patient, inputs, [answer, chart])
         demo.load(score_patient, inputs, [answer, chart])
@@ -793,4 +950,4 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
         gr.Markdown(ABOUT)
 
 if __name__ == "__main__":
-    demo.launch(css=APP_CSS, js=APP_JS)
+    demo.launch(theme=design.THEME, css=design.CSS + APP_CSS, js=APP_JS)
