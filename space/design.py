@@ -106,8 +106,7 @@ def result_card(risk_str, tier, who, action, ratio, base_rate, shown, tier_rate,
 
     Text that is the same for every patient is not repeated here: the limits of the score
     are in the warning at the top of every tab and in the About tab; how the checks are
-    chosen opens from the (i) next to "Worth a second look"; the values the form does not
-    ask for are under the form.
+    chosen opens from the (i) next to "Worth a second look".
 
     Args:
         risk_str: the risk as text ("12.3%" or "over 60%").

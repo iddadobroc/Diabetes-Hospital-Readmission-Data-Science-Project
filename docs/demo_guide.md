@@ -28,33 +28,31 @@ The meaning of every input column is in the [data dictionary](data_dictionary.md
 
 The page opens with a typical patient already scored.
 
-**Step 1: describe the discharge** in the left column. Every field has an **i** icon next to its name: hover over it (or tap it on a tablet) for a plain-language explanation of the field and of its values, useful for anyone who is not a clinician and as a prompt during a presentation.
+**Step 1: describe the discharge** in the left column. The form has one field for each input of the model (19), in three groups that open with a click: **Patient and stay**, **Visits in the previous year**, **Diagnoses and diabetes medicines**. A new form starts from the typical discharge of the training data. Every field has an **i** icon next to its name: hover over it (or tap it on a tablet) for a plain-language explanation of the field and of its values, useful for anyone who is not a clinician and as a prompt during a presentation.
 
-| Input | Column of the data | Notes |
-|---|---|---|
-| Age band | `age` | 10-year bands |
-| Discharge destination | `discharge_disposition_id` | Death and hospice are not offered: they are out of scope |
-| Admission source | `admission_source_id` | Emergency Room also sets the admission type to Emergency, any other source to Elective |
-| Primary diagnosis group | `diag_1` | One representative ICD-9 code per Strack group (e.g. heart failure 428 for Circulatory) |
-| Admitting specialty | `medical_specialty` | The 20 most frequent, or "Not recorded" |
-| Inpatient stays / Emergency visits / Outpatient visits in the previous year | `number_inpatient`, `number_emergency`, `number_outpatient` | Previous inpatient stays weigh the most in the model. Outpatient visits count only through the total of the year's visits |
-| Days in hospital | `time_in_hospital` | 1 to 14 |
-| Medications given during the stay | `num_medications` | All drugs, not only diabetes drugs |
-| Lab procedures | `num_lab_procedures` | |
-| Number of diagnoses recorded | `number_diagnoses` | |
-| HbA1c result | `A1Cresult` | `None` = not measured (a real answer, not missing). Not used by the model: it does not change the risk, so the field is folded away as "HbA1c result: not used by this model" |
-| Insulin at discharge | `insulin` | `Up` or `Down` also sets "medication changed", a column the model does not use |
-
-Every other column of the data (race, payer, the other drugs, secondary diagnoses...)
-takes its typical value: the most frequent value (the median for counts) of the
-discharges the model was fitted on (train + validation patients). The ones the model
-uses are listed under the form, in **Values the form does not ask for**.
+| Group | Input | Column of the data | Notes |
+|---|---|---|---|
+| Patient and stay | Age band | `age` | 10-year bands |
+| | Admission source | `admission_source_id` | Emergency Room also sets the admission type to Emergency, any other source to Elective |
+| | Admitting specialty | `medical_specialty` | The 20 most frequent, or "Not recorded" |
+| | Payer code | `payer_code` | The codes as they are (the data has no lookup table), or "Not recorded" |
+| | Days in hospital | `time_in_hospital` | 1 to 14 |
+| | Lab procedures | `num_lab_procedures` | |
+| | Other procedures (not lab tests) | `num_procedures` | 0 to 6 |
+| | Medications given during the stay | `num_medications` | All drugs, not only diabetes drugs |
+| | Discharge destination | `discharge_disposition_id` | Death and hospice are not offered: they are out of scope |
+| Visits in the previous year | Inpatient stays / Emergency visits / Outpatient visits | `number_inpatient`, `number_emergency`, `number_outpatient` | Previous inpatient stays weigh the most in the model. Outpatient visits count only through the total of the year's visits |
+| Diagnoses and diabetes medicines | Primary / Secondary / Third diagnosis group | `diag_1`, `diag_2`, `diag_3` | One representative ICD-9 code per Strack group (e.g. heart failure 428 for Circulatory); the secondary and third can be "Not recorded" |
+| | Number of diagnoses recorded | `number_diagnoses` | |
+| | Insulin at discharge / Metformin at discharge | `insulin`, `metformin` | `Up` or `Down` also sets "medication changed" (`change`), a column the model does not use |
+| | Any diabetes medicine prescribed | `diabetesMed` | Set to Yes, and locked, when insulin or metformin is prescribed, as in the data |
 
 The model uses 19 of the 37 prepared features, chosen by a feature-selection vote
-(decision log D-038, D-039; the list is in the [data dictionary](data_dictionary.md)).
-The others, such as the HbA1c and glucose tests, race, gender and the diabetes drugs
-other than metformin and insulin, are accepted but do not change the risk: their
-contribution to the reasons is always 0.
+(decision log D-038, D-039; the list is in the [data dictionary](data_dictionary.md)):
+the 19 fields above feed them. The other columns of the data, such as the HbA1c and
+glucose tests, race, gender and the diabetes drugs other than metformin and insulin, do
+not change the risk, so the form does not ask for them: they take their typical value
+(the most frequent value of the discharges the model was fitted on).
 
 **Step 2: click "Estimate the risk"**, or click one of the three **Try an example**
 buttons at the top of the form (Low risk, Medium risk, High risk), which fill the form

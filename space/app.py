@@ -21,7 +21,6 @@ Run locally (after `python train.py`): `python space/app.py`, then open
 http://127.0.0.1:7860.
 """
 
-import contextlib
 import json
 import sys
 from pathlib import Path
@@ -48,7 +47,7 @@ except ImportError:
 
 import design  # noqa: E402
 import ibcs  # noqa: E402
-from features import DEATH_OR_HOSPICE, FEATURES, KEPT_MEDICATIONS, icd9_group  # noqa: E402
+from features import DEATH_OR_HOSPICE, FEATURES, icd9_group  # noqa: E402
 from scoring import (  # noqa: E402
     assign_tiers,
     contributions,
@@ -232,29 +231,71 @@ DIAGNOSIS = {
 }
 SPECIALTIES = [s for s in CONFIG["choices"]["medical_specialty"] if s != "Unknown"][:20]
 SPECIALTIES = ["Not recorded"] + SPECIALTIES
+# Payer codes have no lookup table in the data, so the codes are shown as they are
+# (project guide); most frequent first, a missing code as "Not recorded"
+PAYERS = ["Not recorded"] + [p for p in CONFIG["choices"]["payer_code"] if p != "Unknown"]
+# Secondary and third diagnoses: the same groups, or not recorded (a missing code)
+DIAGNOSIS_OTHER = list(DIAGNOSIS) + ["Not recorded"]
+DOSE = ["No", "Steady", "Up", "Down"]
 
 
-def form_row(age, discharge, source, days, inpatient, emergency, outpatient, meds,
-             labs, diagnoses, diagnosis, a1c, insulin, specialty):
-    """One raw discharge (UCI columns) from the answers of the form."""
+def diagnosis_choice(code):
+    """The choice of DIAGNOSIS in the same Strack group as an ICD-9 code."""
+    group = icd9_group(code)
+    return next(label for label, c in DIAGNOSIS.items() if icd9_group(c) == group)
+
+
+# The fields of the form, in the order of the page: one for each input of the model
+# (`number_outpatient` acts through the total of the year's visits, `n_visits_last_year`)
+FORM_FIELDS = [
+    "age", "source", "specialty", "payer", "days", "labs", "procedures", "meds", "discharge",
+    "inpatient", "emergency", "outpatient",
+    "diagnosis", "diagnosis_2", "diagnosis_3", "diagnoses", "insulin", "metformin", "diabetes_med",
+]
+
+# Values of a new form: the typical discharge (config.json), so the page opens on it
+FORM_DEFAULTS = {
+    "age": TYPICAL["age"], "source": "Emergency Room", "specialty": "InternalMedicine",
+    "payer": TYPICAL["payer_code"] if TYPICAL["payer_code"] in PAYERS else "Not recorded",
+    "days": 4, "labs": 44, "procedures": int(TYPICAL["num_procedures"]), "meds": 15,
+    "discharge": "Discharged to home", "inpatient": 0, "emergency": 0, "outpatient": 0,
+    "diagnosis": list(DIAGNOSIS)[0], "diagnosis_2": diagnosis_choice(TYPICAL["diag_2"]),
+    "diagnosis_3": diagnosis_choice(TYPICAL["diag_3"]), "diagnoses": 8, "insulin": "No",
+    "metformin": TYPICAL["metformin"], "diabetes_med": TYPICAL["diabetesMed"],
+}
+
+
+def diabetes_med_value(insulin, metformin, diabetes_med):
+    """"Yes" whenever insulin or metformin is prescribed, as in the data, else the answer."""
+    return "Yes" if insulin != "No" or metformin != "No" else diabetes_med
+
+
+def form_row(*answers):
+    """One raw discharge (UCI columns) from the answers of the form (FORM_FIELDS order)."""
+    a = dict(zip(FORM_FIELDS, answers))
+    changed = a["insulin"] in ("Up", "Down") or a["metformin"] in ("Up", "Down")
     return pd.DataFrame([{
-        "age": age,
-        "discharge_disposition_id": DISCHARGE[discharge],
-        "admission_source_id": SOURCE[source],
-        "admission_type_id": 1 if SOURCE[source] == 7 else 3,  # emergency or elective
-        "time_in_hospital": int(days),
-        "number_inpatient": int(inpatient),
-        "number_emergency": int(emergency),
-        "number_outpatient": int(outpatient),
-        "num_medications": int(meds),
-        "num_lab_procedures": int(labs),
-        "number_diagnoses": int(diagnoses),
-        "diag_1": DIAGNOSIS[diagnosis],
-        "A1Cresult": a1c,
-        "insulin": insulin,
-        "diabetesMed": "Yes" if insulin != "No" else TYPICAL["diabetesMed"],
-        "change": "Ch" if insulin in ("Up", "Down") else "No",
-        "medical_specialty": np.nan if specialty == "Not recorded" else specialty,
+        "age": a["age"],
+        "discharge_disposition_id": DISCHARGE[a["discharge"]],
+        "admission_source_id": SOURCE[a["source"]],
+        "admission_type_id": 1 if SOURCE[a["source"]] == 7 else 3,  # emergency or elective
+        "payer_code": np.nan if a["payer"] == "Not recorded" else a["payer"],
+        "time_in_hospital": int(a["days"]),
+        "number_inpatient": int(a["inpatient"]),
+        "number_emergency": int(a["emergency"]),
+        "number_outpatient": int(a["outpatient"]),
+        "num_medications": int(a["meds"]),
+        "num_lab_procedures": int(a["labs"]),
+        "num_procedures": int(a["procedures"]),
+        "number_diagnoses": int(a["diagnoses"]),
+        "diag_1": DIAGNOSIS[a["diagnosis"]],
+        "diag_2": DIAGNOSIS.get(a["diagnosis_2"], np.nan),
+        "diag_3": DIAGNOSIS.get(a["diagnosis_3"], np.nan),
+        "insulin": a["insulin"],
+        "metformin": a["metformin"],
+        "diabetesMed": diabetes_med_value(a["insulin"], a["metformin"], a["diabetes_med"]),
+        "change": "Ch" if changed else "No",
+        "medical_specialty": np.nan if a["specialty"] == "Not recorded" else a["specialty"],
     }])
 
 
@@ -263,49 +304,15 @@ def form_row(age, discharge, source, days, inpatient, emergency, outpatient, med
 MODEL_FEATURES = set(CONFIG.get("model_features", FEATURES))
 
 
-def assumed_values():
-    """The inputs the model uses that the form does not ask for, in plain words.
-
-    `prepare_discharges` gives each of them its typical value (most frequent value, or
-    median for counts, on the fitting rows). Only inputs that feed a variable of the
-    model (`MODEL_FEATURES`) are listed. Payer codes have no lookup table, so the code is
-    shown as it is (project guide); diagnosis codes get their Strack group.
-
-    Returns:
-        str: One line, e.g. "Payer code: MC; Procedures: 1; ...; Metformin: No".
-    """
-    parts = []
-    for key, feature, label in [
-        ("race", "race", "Race"), ("gender", "gender", "Gender"),
-        ("payer_code", "payer_code", "Payer code"), ("num_procedures", "num_procedures", "Procedures"),
-        ("max_glu_serum", "max_glu_serum", "Glucose serum test"),
-    ]:
-        if key in TYPICAL and feature in MODEL_FEATURES:
-            value = TYPICAL[key]
-            if key == "max_glu_serum" and value == "None":
-                value = "None (not measured)"
-            parts.append(f"{label}: {value}")
-    for key, label in [("diag_2", "Secondary diagnosis"), ("diag_3", "Third diagnosis")]:
-        if key in TYPICAL and f"{key}_group" in MODEL_FEATURES:
-            parts.append(f"{label}: ICD-9 {TYPICAL[key]} ({icd9_group(TYPICAL[key])})")
-    meds = [m for m in KEPT_MEDICATIONS if m != "insulin" and m in TYPICAL and m in MODEL_FEATURES]
-    values = sorted({str(TYPICAL[m]) for m in meds})
-    if len(meds) > 3 and len(values) == 1:
-        parts.append(f"{len(meds)} other diabetes medicines: {values[0]}")
-    else:
-        parts += [f"{m.capitalize()}: {TYPICAL[m]}" for m in meds]
-    return "; ".join(parts)
-
-
 def unused_inputs_note():
     """One sentence on the data columns the model does not use (empty if it uses all)."""
     if MODEL_FEATURES >= set(FEATURES):
         return ""
     return (
+        f"The form asks for every input of the model ({len(MODEL_FEATURES)} variables). "
         "The model does not use the other columns of the data (for example race, gender, "
         "the HbA1c and glucose tests, and the diabetes drugs other than metformin and "
-        "insulin): they are accepted but do not change the risk (feature selection, "
-        "decision log D-038)."
+        "insulin), so the form does not ask for them (feature selection, decision log D-038)."
     )
 
 
@@ -600,8 +607,8 @@ example protocol, to be set by the care team. "Worth a second look" appears only
 one of the 3 main reasons of the discharge raises the risk on the same topic (prior
 stays, emergency visits, discharge destination, insulin change, days in hospital,
 medications, diagnoses); these are follow-up checks, not treatment
-advice. Inputs the form does not ask for take their typical value (listed under the
-form).
+advice. The form asks for every input the model uses, in three groups that open with
+a click; a new form starts from the typical discharge of the training data.
 
 **Data.** UCI Diabetes 130-US hospitals, 1999-2008 (Strack et al. 2014): 101,766
 encounters of 71,518 patients. Encounters ending in death or hospice are excluded
@@ -717,19 +724,42 @@ FEATURE_HELP = {
         "record lists at most 9. More diagnoses usually means more health problems at "
         "the same time."
     ),
-    "a1c": (
-        "HbA1c is a blood test that shows the average blood sugar of the last 2 to 3 "
-        "months, in %. None = the test was not done during this stay (83% of the "
-        "patients): a real answer, not a missing value. Norm = normal, below 7%. >7 = "
-        "between 7% and 8%. >8 = above 8%: poorly controlled diabetes. The model does "
-        "not use this test (the feature selection left it out), so it does not change "
-        "the risk."
+    "payer": (
+        "How the stay was paid: the code of the patient's insurance or payer. The data "
+        "does not publish what each code means, so the codes are shown as they are. MC is "
+        "the most frequent (53% of the recorded codes). 4 in 10 records have no code: "
+        "choose \"Not recorded\"."
+    ),
+    "procedures": (
+        "How many procedures other than laboratory tests were done during this stay (for "
+        "example imaging or a minor operation): 0 to 6 in the data. The typical patient "
+        "had 1; 46% had none."
+    ),
+    "diagnosis_2": (
+        "The second diagnosis written in the patient's record for this stay, in the same "
+        "disease groups as the primary diagnosis. \"Not recorded\" = the record has no "
+        "second diagnosis (under 1% of the data)."
+    ),
+    "diagnosis_3": (
+        "The third diagnosis written in the patient's record for this stay, in the same "
+        "disease groups. Diabetes is the most frequent here. \"Not recorded\" = the "
+        "record has no third diagnosis (about 1% of the data)."
     ),
     "insulin": (
         "What happened to the patient's insulin, the main injected diabetes medicine, "
         "during the stay. No = not prescribed. Steady = prescribed, same dose. Up = dose "
-        "increased. Down = dose decreased. Up or Down also marks the diabetes treatment "
-        "as changed, a column the model does not use."
+        "increased. Down = dose decreased. The model uses this field."
+    ),
+    "metformin": (
+        "What happened to the patient's metformin, the most common diabetes tablet, "
+        "during the stay. No = not prescribed (80% of the data). Steady = prescribed, "
+        "same dose. Up = dose increased. Down = dose decreased."
+    ),
+    "diabetes_med": (
+        "Whether the patient was prescribed any diabetes medicine during the stay: "
+        "insulin, metformin or one of the 21 other diabetes drugs of the data. 77% of the "
+        "patients have Yes. It is set to Yes, and cannot be changed, when insulin or "
+        "metformin is prescribed: in the data a patient on either always has Yes."
     ),
     "upload": (
         "A CSV file with one discharge per row, in the format of the UCI file "
@@ -817,15 +847,25 @@ APP_JS = (
 """
 )
 
-# The three example discharges of the form: the same as the Original's examples table
+# The three example discharges of the form: the fields they do not set keep the typical
+# value of FORM_DEFAULTS
 EXAMPLE_PATIENTS = {
-    "Low risk": ["[50-60)", "Discharged to home", "Physician Referral", 2, 0, 0, 0, 10,
-                 30, 5, list(DIAGNOSIS)[5], "Norm", "No", "Orthopedics-Reconstructive"],
-    "Medium risk": ["[70-80)", "Discharged/transferred to home with home health service",
-                    "Emergency Room", 5, 1, 0, 1, 18, 50, 9, list(DIAGNOSIS)[0], "None",
-                    "Steady", "InternalMedicine"],
-    "High risk": ["[70-80)", "Discharged/transferred to SNF", "Emergency Room", 8, 4, 2,
-                  1, 25, 60, 9, list(DIAGNOSIS)[0], ">8", "Up", "InternalMedicine"],
+    name: [{**FORM_DEFAULTS, **values}[f] for f in FORM_FIELDS]
+    for name, values in {
+        "Low risk": dict(
+            age="[50-60)", discharge="Discharged to home", source="Physician Referral",
+            days=2, meds=10, labs=30, diagnoses=5, diagnosis=list(DIAGNOSIS)[5],
+            insulin="No", specialty="Orthopedics-Reconstructive"),
+        "Medium risk": dict(
+            age="[70-80)", discharge="Discharged/transferred to home with home health service",
+            source="Emergency Room", days=5, inpatient=1, outpatient=1, meds=18, labs=50,
+            diagnoses=9, diagnosis=list(DIAGNOSIS)[0], insulin="Steady",
+            specialty="InternalMedicine"),
+        "High risk": dict(
+            age="[70-80)", discharge="Discharged/transferred to SNF", source="Emergency Room",
+            days=8, inpatient=4, emergency=2, outpatient=1, meds=25, labs=60, diagnoses=9,
+            diagnosis=list(DIAGNOSIS)[0], insulin="Up", specialty="InternalMedicine"),
+    }.items()
 }
 
 # --- The page ------------------------------------------------------------------------
@@ -839,64 +879,88 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
                     gr.Markdown("**Try an example:**", elem_classes="try-label")
                     example_buttons = [gr.Button(name, size="sm", variant="secondary", min_width=90)
                                        for name in EXAMPLE_PATIENTS]
-                gr.Markdown("<small>Hover over (or tap) the <b>i</b> next to a field "
-                            "to see what it means and what its values mean.</small>")
-                age = gr.Dropdown(AGE_BANDS, value=TYPICAL["age"], label="Age band",
-                                  elem_id="help-age")
-                discharge = gr.Dropdown(list(DISCHARGE), value="Discharged to home",
-                                        label="Discharge destination",
-                                        elem_id="help-discharge")
-                source = gr.Dropdown(list(SOURCE), value="Emergency Room",
-                                     label="Admission source", elem_id="help-source")
-                diagnosis = gr.Dropdown(list(DIAGNOSIS), value=list(DIAGNOSIS)[0],
-                                        label="Primary diagnosis group",
-                                        elem_id="help-diagnosis")
-                specialty = gr.Dropdown(SPECIALTIES, value="InternalMedicine",
-                                        label="Admitting specialty",
-                                        elem_id="help-specialty")
-                inpatient = gr.Slider(0, 10, value=0, step=1,
-                                      label="Inpatient stays in the previous year",
-                                      elem_id="help-inpatient")
-                emergency = gr.Slider(0, 10, value=0, step=1,
-                                      label="Emergency visits in the previous year",
-                                      elem_id="help-emergency")
-                outpatient = gr.Slider(0, 10, value=0, step=1,
-                                       label="Outpatient visits in the previous year",
-                                       elem_id="help-outpatient")
-                days = gr.Slider(1, 14, value=4, step=1, label="Days in hospital",
-                                 elem_id="help-days")
-                meds = gr.Slider(1, 60, value=15, step=1,
-                                 label="Medications given during the stay",
-                                 elem_id="help-meds")
-                labs = gr.Slider(1, 120, value=44, step=1, label="Lab procedures",
-                                 elem_id="help-labs")
-                diagnoses = gr.Slider(1, 16, value=8, step=1,
-                                      label="Number of diagnoses recorded",
-                                      elem_id="help-diagnoses")
-                a1c_used = "A1Cresult" in MODEL_FEATURES
-                with (contextlib.nullcontext() if a1c_used
-                      else gr.Accordion("HbA1c result: not used by this model", open=False)):
-                    a1c = gr.Radio(["None", "Norm", ">7", ">8"], value="None",
-                                   label="HbA1c result (None = not measured)"
-                                   + ("" if a1c_used else ": does not change the risk"),
-                                   elem_id="help-a1c")
-                insulin = gr.Radio(["No", "Steady", "Up", "Down"], value="No",
-                                   label="Insulin at discharge", elem_id="help-insulin")
+                gr.Markdown("<small>The form has one field for each input of the model, in "
+                            "three groups: click a group to open it. Hover over (or tap) the "
+                            "<b>i</b> next to a field to see what it means and what its values "
+                            "mean.</small>")
+                d = FORM_DEFAULTS
+                with gr.Accordion("Patient and stay (9 fields)", open=False):
+                    age = gr.Dropdown(AGE_BANDS, value=d["age"], label="Age band",
+                                      elem_id="help-age")
+                    source = gr.Dropdown(list(SOURCE), value=d["source"],
+                                         label="Admission source", elem_id="help-source")
+                    specialty = gr.Dropdown(SPECIALTIES, value=d["specialty"],
+                                            label="Admitting specialty",
+                                            elem_id="help-specialty")
+                    payer = gr.Dropdown(PAYERS, value=d["payer"], label="Payer code",
+                                        elem_id="help-payer")
+                    days = gr.Slider(1, 14, value=d["days"], step=1, label="Days in hospital",
+                                     elem_id="help-days")
+                    labs = gr.Slider(1, 120, value=d["labs"], step=1, label="Lab procedures",
+                                     elem_id="help-labs")
+                    procedures = gr.Slider(0, 6, value=d["procedures"], step=1,
+                                           label="Other procedures (not lab tests)",
+                                           elem_id="help-procedures")
+                    meds = gr.Slider(1, 60, value=d["meds"], step=1,
+                                     label="Medications given during the stay",
+                                     elem_id="help-meds")
+                    discharge = gr.Dropdown(list(DISCHARGE), value=d["discharge"],
+                                            label="Discharge destination",
+                                            elem_id="help-discharge")
+                with gr.Accordion("Visits in the previous year (3 fields)", open=False):
+                    inpatient = gr.Slider(0, 10, value=d["inpatient"], step=1,
+                                          label="Inpatient stays in the previous year",
+                                          elem_id="help-inpatient")
+                    emergency = gr.Slider(0, 10, value=d["emergency"], step=1,
+                                          label="Emergency visits in the previous year",
+                                          elem_id="help-emergency")
+                    outpatient = gr.Slider(0, 10, value=d["outpatient"], step=1,
+                                           label="Outpatient visits in the previous year",
+                                           elem_id="help-outpatient")
+                with gr.Accordion("Diagnoses and diabetes medicines (7 fields)", open=False):
+                    diagnosis = gr.Dropdown(list(DIAGNOSIS), value=d["diagnosis"],
+                                            label="Primary diagnosis group",
+                                            elem_id="help-diagnosis")
+                    diagnosis_2 = gr.Dropdown(DIAGNOSIS_OTHER, value=d["diagnosis_2"],
+                                              label="Secondary diagnosis group",
+                                              elem_id="help-diagnosis_2")
+                    diagnosis_3 = gr.Dropdown(DIAGNOSIS_OTHER, value=d["diagnosis_3"],
+                                              label="Third diagnosis group",
+                                              elem_id="help-diagnosis_3")
+                    diagnoses = gr.Slider(1, 16, value=d["diagnoses"], step=1,
+                                          label="Number of diagnoses recorded",
+                                          elem_id="help-diagnoses")
+                    insulin = gr.Radio(DOSE, value=d["insulin"], label="Insulin at discharge",
+                                       elem_id="help-insulin")
+                    metformin = gr.Radio(DOSE, value=d["metformin"],
+                                         label="Metformin at discharge",
+                                         elem_id="help-metformin")
+                    diabetes_med = gr.Radio(["Yes", "No"], value=d["diabetes_med"],
+                                            label="Any diabetes medicine prescribed",
+                                            elem_id="help-diabetes_med")
                 go = gr.Button("Estimate the risk", variant="primary")
-                with gr.Accordion("Values the form does not ask for", open=False):
-                    gr.Markdown(
-                        "The model also uses these inputs. The form does not ask for them, so "
-                        "every patient gets their typical value (most frequent, or median for "
-                        "counts, in the training data):\n\n"
-                        + "\n".join(f"- {part}" for part in assumed_values().split("; "))
-                        + (f"\n\n{unused_inputs_note()}" if unused_inputs_note() else "")
-                    )
+                if unused_inputs_note():
+                    gr.Markdown(f"<small>{unused_inputs_note()}</small>")
             with gr.Column(scale=3):
                 answer = gr.HTML()
                 # No Gradio label: its badge would cover the title of the IBCS page
                 chart = gr.Plot(label="Risk and reasons", show_label=False)
-        inputs = [age, discharge, source, days, inpatient, emergency, outpatient, meds,
-                  labs, diagnoses, diagnosis, a1c, insulin, specialty]
+        fields = dict(
+            age=age, source=source, specialty=specialty, payer=payer, days=days, labs=labs,
+            procedures=procedures, meds=meds, discharge=discharge, inpatient=inpatient,
+            emergency=emergency, outpatient=outpatient, diagnosis=diagnosis,
+            diagnosis_2=diagnosis_2, diagnosis_3=diagnosis_3, diagnoses=diagnoses,
+            insulin=insulin, metformin=metformin, diabetes_med=diabetes_med,
+        )
+        inputs = [fields[f] for f in FORM_FIELDS]
+
+        def lock_diabetes_med(insulin_value, metformin_value, current):
+            """Yes and locked while insulin or metformin is prescribed, free otherwise."""
+            on_drug = insulin_value != "No" or metformin_value != "No"
+            return gr.Radio(value="Yes" if on_drug else current, interactive=not on_drug)
+
+        for drug in (insulin, metformin):
+            drug.change(lock_diabetes_med, [insulin, metformin, diabetes_med], diabetes_med)
         for button, row in zip(example_buttons, EXAMPLE_PATIENTS.values()):
             # Fill the form with the example, then score it (the same as pressing the button)
             button.click(lambda r=row: list(r), None, inputs).then(
