@@ -616,9 +616,10 @@ encounters of 71,518 patients. Encounters ending in death or hospice are exclude
 validation and test, stratified on the outcome, never with one patient in two sets.
 
 **Model.** XGBoost with isotonic calibration. A vote of four feature-selection methods
-keeps 19 of the 37 prepared features; the others (for example race, gender, the HbA1c
-and glucose tests, and the diabetes drugs other than metformin and insulin) are accepted
-as input but do not change the risk.
+keeps 19 of the 37 prepared features, and the patient form asks for every one of them.
+The others (for example race, gender, the HbA1c and glucose tests, and the diabetes drugs
+other than metformin and insulin) are not in the form; in a file uploaded to the
+worklist they are read but do not change the risk.
 
 **Limits.** Readmissions to hospitals outside the network are recorded as "no"; the
 data is 15 to 25 years old; only 3 diagnosis codes per encounter; the model is better
