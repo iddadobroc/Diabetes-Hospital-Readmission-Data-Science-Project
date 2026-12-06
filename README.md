@@ -107,6 +107,11 @@ the model, checks the quality gate, creates the GitHub release, uploads the mode
 Hugging Face with the same tag and updates the Space. It needs a Hugging Face write token
 stored as the GitHub secret `HF_TOKEN`.
 
+A change to the interface only (`space/`) does not need a new model version: the folder
+is uploaded to the Space as the "Update the app" step of the workflow does, with the
+same `model_version.txt`, so the app keeps loading the published model. The v2 redesign
+of the interface was published this way on model v2.0.
+
 ## Responsible use
 
 - **The model** is an educational prototype, not a medical device: it ranks risk for
