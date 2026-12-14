@@ -103,7 +103,8 @@ SAMPLE_PATH = fetch("sample_discharges.csv")
 FIGURES = HERE / "figures" if (HERE / "figures").exists() else HERE.parent / "reports" / "figures"
 # Synthetic discharges for the worklist (scripts/make_demo_discharges.py)
 EXAMPLES = HERE / "examples"
-EXAMPLE_FILES = ["ward_one_day.csv", "hospital_one_week.csv", "minimal_columns.csv"]
+EXAMPLE_FILES = ["ward_one_month.csv", "hospital_one_week.csv", "hospital_one_month.csv",
+                 "minimal_columns.csv"]
 MAPPINGS = {
     col: {int(k): v for k, v in m.items()} for col, m in CONFIG["mappings"].items()
 }
@@ -457,11 +458,14 @@ def worklist_chart(n, k, reached, random_reached, observed):
                     decimals=0 if observed else 1, xmax=max(reached, 1) * 0.6)
     axv.set_title("ΔRandom", fontsize=9, loc="left")
     kind = "observed" if observed else "expected"
+    # Expected values are sums of risks: whole numbers in the title would round 0.9 to 1
+    # and a gain of 0.5 to 0
+    d = 0 if observed else 1
     ibcs.page(
         fig,
         f"Calling the {k} discharges with the highest risk ({100 * k / n:.0f}%) would reach "
-        f"{reached:.0f} readmissions ({kind}), {reached - random_reached:.0f} more than "
-        f"calling {k} discharges at random",
+        f"{reached:.{d}f} readmissions ({kind}): {reached / max(random_reached, 1e-9):.1f}x "
+        f"calling at random ({reached - random_reached:+.{d}f})",
         f"{n} uploaded discharges", f"Readmissions < 30 days reached ({kind})",
         "in #, by way of choosing whom to call",
         f"Model {VERSION}; capacity {100 * k / n:.0f}% of the discharges",

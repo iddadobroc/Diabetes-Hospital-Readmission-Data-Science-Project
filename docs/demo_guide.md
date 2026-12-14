@@ -111,16 +111,19 @@ of patients the team can call, who should be called first?
 | **An example file** (click one under the upload box) | Synthetic discharges (below), without outcome | **Expected**: the sum of the calibrated risks of the called patients |
 | **Your own CSV** | Your file, in the UCI format (below) | Observed if the file has a `readmitted` column, expected otherwise |
 
-The three example files are in `space/examples/`, written by
+The four example files are in `space/examples/`, written by
 `scripts/make_demo_discharges.py`. Each synthetic discharge takes its demographics, its
-stay, its history, its diagnoses, its lab tests and its drugs from **different**
-encounters of the training patients, so no row is a real encounter:
+stay (with the visits of the previous year and the diagnoses), its lab tests and its
+drugs from **different** encounters of the training patients, so no row is a real
+encounter. With 10% capacity the model's list reaches about 2.4 times the expected
+readmissions of a random list, close to what it does on real discharges:
 
 | File | Rows | Shows |
 |---|---:|---|
-| `ward_one_day.csv` | 40 | A ward's discharges of one day: with 10% capacity, 4 calls |
-| `hospital_one_week.csv` | 300 | A week of the hospital: 30 calls at 10% |
-| `minimal_columns.csv` | 25 | A file with only 10 columns: the others take their typical value |
+| `ward_one_month.csv` | 300 | A ward's month: 30 calls at 10%, about 8.5 expected readmissions against 3.5 at random |
+| `hospital_one_week.csv` | 1,000 | A week of the hospital: 100 calls, about 27.6 against 11.7 |
+| `hospital_one_month.csv` | 4,000 | A month of the hospital: 400 calls, about 110 against 46 |
+| `minimal_columns.csv` | 300 | A file with only 10 columns: the others take their typical value |
 
 **Step 2: set the follow-up capacity** (5% to 30% of the discharges, default 10%).
 
@@ -145,8 +148,8 @@ encounters of the training patients, so no row is a real encounter:
    | Age, Days in hospital, Inpatient stays, previous year | Context for the caller |
    | Readmitted < 30 days | Only when the file has the outcome: what really happened |
 
-Try it: with no upload, compare 10% and 20% capacity; then load `ward_one_day.csv` and
-see a list of 4 patients to call.
+Try it: with no upload, compare 10% and 20% capacity; then load `hospital_one_week.csv` and
+see a list of 100 patients to call.
 
 ### The format of your own CSV
 
@@ -205,7 +208,8 @@ the Space reads the published version from Hugging Face. To rebuild the example 
    reasons are associations, not causes.
 3. **The worklist** (90 s), Worklist tab, no upload, 10% capacity: of the 2,000 test
    discharges, the list reaches clearly more readmissions than calling at random. Then
-   load `ward_one_day.csv`: four calls for a ward's day, with risk and main reason.
+   load `hospital_one_week.csv`: 100 calls for a week of discharges, about 28 expected
+   readmissions against 12 at random, each with its risk and main reason.
 4. **The evidence** (60 s), Evidence tab: 442 of 1,698 test readmissions reached with
    10% capacity, 161 more than the LACE score; calibration (11.5% estimated against
    11.4% observed); the fairness figure (older patients' readmissions reach the High
