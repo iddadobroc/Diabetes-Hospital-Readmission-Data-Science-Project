@@ -994,8 +994,9 @@ with gr.Blocks(title="Readmission risk at discharge") as demo:
             examples=[[str(EXAMPLES / name)] for name in EXAMPLE_FILES
                       if (EXAMPLES / name).exists()],
             inputs=[upload],
-            label="Example files: one ward in one day (40), the hospital in one week "
-                  "(300), a file with only 10 columns (25)",
+            label="Example files (synthetic): one ward in one month (300), the hospital "
+                  "in one week (1,000) and in one month (4,000), a file with only 10 "
+                  "columns (300)",
         )
         run = gr.Button("Build the call list", variant="primary")
         summary = gr.Markdown()
