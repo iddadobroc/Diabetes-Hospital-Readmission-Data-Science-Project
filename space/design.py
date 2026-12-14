@@ -43,10 +43,6 @@ CSS = """
 .hero h1 {font-size: 1.8rem; font-weight: 700; margin: 0 0 6px; color: #fff;}
 .hero p {margin: 0; color: #fff !important; opacity: .92; max-width: 70ch;}
 .hero h1 {color: #fff !important;}
-.hero .pill {color: #fff !important; display:inline-block; margin: 12px 8px 0 0; padding: 3px 12px; font-size: .78rem;
-  border-radius: 999px; background: #ffffff1f; border: 1px solid #ffffff55;}
-.caveat {margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: #fffbeb;
-  border: 1px solid #fcd34d; color: #78350f; font-size: .92rem;}
 .card {border-radius: 16px; padding: 20px 22px; border: 1px solid #e2e8f0; background: #fff;
   box-shadow: 0 3px 14px rgba(15,23,42,.06); color: #0f172a;}
 .card .big {font-size: 2.8rem; font-weight: 800; line-height: 1; margin-top: 10px;}
@@ -62,7 +58,6 @@ CSS = """
 /* Dark mode: Gradio colours every element inside .prose with --body-text-color
    (near-white in dark mode), so the light boxes set their own text colour. */
 .card {--body-text-color: #0f172a;}
-.caveat {--body-text-color: #78350f;}
 .flags {margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: #fffbeb;
   border: 1px solid #fcd34d; color: #78350f; --body-text-color: #78350f; font-size: .9rem;}
 .flags h4 {margin: 0 0 6px; font-size: .9rem; color: #78350f;}
@@ -79,24 +74,12 @@ CSS = """
 button:focus-visible, input:focus-visible {outline: 3px solid #22d3ee !important; outline-offset: 2px;}
 """
 
-CAVEAT = (
-    "<b>Read this first.</b> The score estimates an <i>observed</i> readmission outcome in "
-    "1999-2008 US data. It does not show that extra follow-up causes fewer readmissions, and "
-    "readmissions outside this network are recorded as &quot;no&quot;. It does not decide "
-    "release or treatment: a clinician makes every call. More in the About tab."
-)
-
-
-def hero(version):
+def hero():
     return (
         '<div class="hero"><h1>Who needs a call after discharge?</h1>'
         "<p>Estimates the risk of an inpatient readmission within 30 days for diabetic "
         "patients and ranks discharges, so limited follow-up reaches those most likely to "
-        "come back.</p>"
-        f'<span class="pill">Model {html.escape(version)}</span>'
-        '<span class="pill">Educational prototype</span>'
-        '<span class="pill">Not a medical device</span></div>'
-        f'<div class="caveat">{CAVEAT}</div>'
+        "come back.</p></div>"
     )
 
 

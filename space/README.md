@@ -25,5 +25,5 @@ to come back.
 
 The app loads the model version written in `model_version.txt` from the model
 repository written in `model_repo.txt`; both files, and this folder, are uploaded by the
-GitHub pipeline of the project when a version tag is pushed. Educational prototype, not
-a medical device. Data: UCI Diabetes 130-US hospitals 1999-2008 (CC BY 4.0).
+GitHub pipeline of the project when a version tag is pushed.
+Data: UCI Diabetes 130-US hospitals 1999-2008 (CC BY 4.0).

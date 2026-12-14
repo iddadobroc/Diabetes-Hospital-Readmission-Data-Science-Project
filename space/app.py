@@ -192,8 +192,7 @@ FOOTNOTE = (
     f"{VERSION}: XGBoost with isotonic calibration, fitted on "
     f"{METRICS['fitted_on']['encounters']:,} discharges. Risk = estimated probability of an "
     "inpatient readmission within 30 days. Encounters ending in death or hospice are "
-    "out of scope. Educational prototype: not a medical device; every decision needs a "
-    "clinician."
+    "out of scope."
 )
 
 
@@ -876,7 +875,7 @@ EXAMPLE_PATIENTS = {
 # --- The page ------------------------------------------------------------------------
 
 with gr.Blocks(title="Readmission risk at discharge") as demo:
-    gr.HTML(design.hero(VERSION))
+    gr.HTML(design.hero())
     with gr.Tab("Patient at discharge"):
         with gr.Row():
             with gr.Column(scale=2):
